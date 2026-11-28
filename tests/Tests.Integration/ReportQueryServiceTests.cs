@@ -201,13 +201,13 @@ public sealed class ReportQueryServiceTests(PostgresFixture fixture)
     public async Task PQ10_DatabaseErrorLeavesNoStagedFile()
     {
         var definition = LoadFixture("failing.yml");
-        var before = TempStageTracker.CountStagedFiles();
+        var before = TempStageTracker.Snapshot();
 
         var ex = await Assert.ThrowsAsync<PostgresException>(
             () => fixture.CreateService().ExecuteAsync(definition, NoParameters));
 
         Assert.Contains("pq synthetic failure", ex.MessageText);
-        Assert.Equal(before, TempStageTracker.CountStagedFiles());
+        Assert.Empty(TempStageTracker.NewResultFilesSince(before));
     }
 
     [Fact]
@@ -330,23 +330,13 @@ public sealed class ReportQueryServiceTests(PostgresFixture fixture)
 
     private static ReportDefinition LoadDemoReport(string code)
     {
-        var repository = FindRepositoryCatalog();
-        var catalog = new ReportCatalogLoader().Load(repository);
+        var catalog = new ReportCatalogLoader().Load(DemoCatalogRoot);
         Assert.Empty(catalog.Errors);
         return catalog.Reports.Single(report => report.Code == code);
     }
 
-    private static string FindRepositoryCatalog()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null)
-        {
-            var candidate = Path.Combine(directory.FullName, "catalog");
-            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "catalog.version"))) return candidate;
-            directory = directory.Parent;
-        }
-        throw new DirectoryNotFoundException("catalog не найден");
-    }
+    private static string DemoCatalogRoot =>
+        Path.Combine(AppContext.BaseDirectory, "demo-catalog");
 
     private static Dictionary<string, object?> ReportPeriod(ReportDefinition definition)
     {

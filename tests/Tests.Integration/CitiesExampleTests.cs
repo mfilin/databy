@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Tests.Integration;
 
-/// <summary>Пример конфига catalog/sales/sales_by_cities.yml: два города из списка.</summary>
+/// <summary>Пример конфига demo-catalog/sales/sales_by_cities.yml: два города из списка.</summary>
 [Trait("Category", "T2")]
 [Collection(PostgresCollection.Name)]
 public sealed class CitiesExampleTests(PostgresFixture fixture)
@@ -13,7 +13,9 @@ public sealed class CitiesExampleTests(PostgresFixture fixture)
     [Fact]
     public async Task Example_TwoCitiesReturnSales()
     {
-        var parse = new ListInputParser().ParseText("Москва\nКазань\n", new InputParseOptions
+        // Разбор списка создаёт временный stage-файл: using нужен сразу, иначе
+        // исключение до конца теста оставит файл в temp.
+        using var input = new ListInputParser().ParseText("Москва\nКазань\n", new InputParseOptions
         {
             Delimiter = InputDelimiter.None,
             Columns = [new InputColumnDefinition { Name = "p_city", Type = "string" }],
@@ -22,7 +24,6 @@ public sealed class CitiesExampleTests(PostgresFixture fixture)
 
         var report = LoadExample();
         var service = new ListReportQueryService(fixture.Settings);
-        using var input = parse;
 
         using var result = await service.ExecuteAsync(report,
             new Dictionary<string, object?>
@@ -30,7 +31,7 @@ public sealed class CitiesExampleTests(PostgresFixture fixture)
                 ["p_from"] = new DateOnly(2026, 10, 1),
                 ["p_to"] = new DateOnly(2026, 10, 31)
             },
-            parse.Stage, null, CancellationToken.None);
+            input.Stage, null, CancellationToken.None);
 
         Assert.True(result.RowCount > 0);
         var lines = File.ReadAllLines(result.Stage.Path, System.Text.Encoding.UTF8);
@@ -46,7 +47,7 @@ public sealed class CitiesExampleTests(PostgresFixture fixture)
     {
         var directory = Path.Combine(fixture.TempDirectory, "cities-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var source = Path.Combine(AppContext.BaseDirectory, "example-catalog", "sales", "sales_by_cities.yml");
+        var source = Path.Combine(AppContext.BaseDirectory, "demo-catalog", "sales", "sales_by_cities.yml");
         var target = Path.Combine(directory, "sales_by_cities.yml");
         File.Copy(source, target, true);
         var catalog = new ReportCatalogLoader().Load(directory);

@@ -14,5 +14,7 @@
     <None Include="..\db\list_functions.sql" Link="db\list_functions.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\db\demo.sql" Link="db\demo.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\catalog_t2\**\*.yml" Link="fixtures\catalog_t2\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\temp\catalog\catalog.version" Link="demo-catalog\catalog.version" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\temp\catalog\**\*.yml" Link="demo-catalog\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -154,11 +154,18 @@ public sealed class ListReportQueryServiceTests(PostgresFixture fixture)
         using var input = Input(["7707083893"]);
         using var service = new ServiceScope(fixture);
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        var before = TempStageTracker.Snapshot();
+        var inputStage = Path.GetFileName(input.Stage.Path);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => service.ExecuteAsync(report, Parameters(), input.Stage, null, cts.Token));
 
-        Assert.True(TempStageTracker.CountStagedFiles() <= fixture.StagedFilesOnStart + 1);
+        // Stage входного списка принадлежит тесту и удаляется его Dispose;
+        // после отмены не должно остаться только файла результата.
+        var leaked = TempStageTracker.NewResultFilesSince(before)
+            .Where(name => !string.Equals(name, inputStage, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        Assert.Empty(leaked);
     }
 
     [Fact]
