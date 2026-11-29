@@ -1,0 +1,13 @@
+{
+  "Connections": {
+    "main": {
+      "Type": "postgres",
+      "ConnectionString": "Host=localhost;Port=5432;Database=db1;Username=db1;Password=CHANGE_ME;Timeout=10;Command Timeout=60"
+    },
+    "ch": {
+      "Type": "clickhouse",
+      "ConnectionString": "Host=localhost;Port=8123;Protocol=http;Database=default;Username=default;Password=CHANGE_ME"
+    }
+  },
+  "DefaultConnection": "main"
+}
