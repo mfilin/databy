@@ -1,0 +1,35 @@
+code: ch.sales_by_cities
+title: Продажи по городам (ClickHouse)
+source: ch
+routine:
+  kind: query
+  file: sales_by_cities.sql
+  timeout_sec: 60
+parameters:
+  - name: p_from
+    type: date
+    db_type: Date
+    label: Дата с
+    required: true
+    default: month_start
+  - name: p_to
+    type: date
+    db_type: Date
+    label: Дата по
+    required: true
+    default: today
+  - name: p_limit
+    type: int
+    db_type: UInt64
+    label: Строк не больше
+    required: false
+    default: "1000"
+result:
+  sheet: Продажи
+  columns:
+    region: { title: Город }
+    sold_at: { title: Дата, format: "dd.MM.yyyy" }
+    product: { title: Товар }
+    quantity: { title: Количество, format: "#,##0" }
+    total: { title: Сумма, format: "#,##0.00" }
+roles: [admin, user]
