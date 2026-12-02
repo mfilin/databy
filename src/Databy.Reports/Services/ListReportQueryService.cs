@@ -1,8 +1,7 @@
-using System.Data;
 using System.Globalization;
 using Databy.Reports.Catalog;
-using Databy.Reports.Export;
 using Databy.Reports.Input;
+using Databy.Reports.Providers.Shared;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -35,9 +34,7 @@ public sealed class ListReportQueryService : IListReportQueryService
         var definition = report.Input ?? throw new InvalidOperationException(
             $"Отчёт {report.Code} не описывает список значений (секция input)");
 
-        var staged = new TemporaryCsvStage();
-        var table = new DataTable();
-        var rowsWritten = 0L;
+        var writer = new ListResultWriter(PreviewLimit);
         var processed = 0L;
         long total;
 
@@ -53,98 +50,64 @@ public sealed class ListReportQueryService : IListReportQueryService
             if (sourceColumns.Length == 0)
                 throw new InvalidOperationException(
                     "Временный файл списка не содержит сведений о колонках источника. Загрузите список значений заново.");
-            var merger = new ResultMerger(sourceColumns, []);
-            var schemaKnown = false;
             var batchNumber = 0;
             var batchCount = (int)Math.Ceiling(total / (double)definition.BatchSize);
 
-            await using (var writer = staged.OpenWriter())
+            var batch = new List<InputRow>(definition.BatchSize);
+            foreach (var row in input.ReadRows())
             {
-                var batch = new List<InputRow>(definition.BatchSize);
-                foreach (var row in input.ReadRows())
-                {
-                    batch.Add(row);
-                    if (batch.Count < definition.BatchSize) continue;
+                batch.Add(row);
+                if (batch.Count < definition.BatchSize) continue;
 
-                    batchNumber++;
-                    await FlushBatchAsync(batch, batchNumber);
-                    batch.Clear();
+                batchNumber++;
+                await FlushBatchAsync(batch, batchNumber);
+                batch.Clear();
+            }
+
+            if (batch.Count > 0)
+            {
+                batchNumber++;
+                await FlushBatchAsync(batch, batchNumber);
+            }
+
+            if (!writer.SchemaKnown)
+            {
+                var empty = await QueryBatchAsync(connection, report, definition, input, parameters, [], 1, cancellationToken);
+                writer.Start(sourceColumns, empty.Columns, definition.StatusColumn);
+            }
+
+            if (total == 0)
+            {
+                progress?.Report(new ListQueryProgress(0, 0, 0, 0));
+            }
+
+            return writer.Complete();
+
+            async Task FlushBatchAsync(List<InputRow> rows, int number)
+            {
+                var valid = rows.Where(row => row.Error is null).ToArray();
+                var database = await QueryBatchAsync(connection, report, definition, input, parameters, valid, number, cancellationToken);
+                if (!writer.SchemaKnown)
+                {
+                    writer.Start(sourceColumns, database.Columns, definition.StatusColumn);
+                }
+                else if (!writer.Matches(database.Columns))
+                {
+                    throw new InvalidOperationException(
+                        $"Функция {report.Routine.Name}: набор колонок пакета {number} отличается от предыдущих");
                 }
 
-                if (batch.Count > 0)
-                {
-                    batchNumber++;
-                    await FlushBatchAsync(batch, batchNumber);
-                }
+                ValidateKeys(report, database, valid, number);
 
-                if (!schemaKnown)
-                {
-                    var empty = await QueryBatchAsync(connection, report, definition, input, parameters, [], 1, cancellationToken);
-                    merger = new ResultMerger(sourceColumns, empty.Columns);
-                    WriteHeader();
-                    AddColumns(empty.Columns);
-                }
+                writer.WriteBatch(new BatchResult(rows.ToArray(), database.Rows));
 
-                if (total == 0)
-                {
-                    progress?.Report(new ListQueryProgress(0, 0, 0, 0));
-                }
-
-                return new ReportQueryResult(new ReportPreview(table, rowsWritten), staged, rowsWritten);
-
-                async Task FlushBatchAsync(List<InputRow> rows, int number)
-                {
-                    var valid = rows.Where(row => row.Error is null).ToArray();
-                    var database = await QueryBatchAsync(connection, report, definition, input, parameters, valid, number, cancellationToken);
-                    if (!schemaKnown)
-                    {
-                        merger = new ResultMerger(sourceColumns, database.Columns);
-                        WriteHeader();
-                        AddColumns(database.Columns);
-                        schemaKnown = true;
-                    }
-                    else if (!merger.Matches(database.Columns))
-                    {
-                        throw new InvalidOperationException(
-                            $"Функция {report.Routine.Name}: набор колонок пакета {number} отличается от предыдущих");
-                    }
-
-                    ValidateKeys(report, database, valid, number);
-
-                    var buffer = new StringWriter(CultureInfo.InvariantCulture);
-                    merger.Write(buffer, new BatchResult(rows.ToArray(), database.Rows));
-                    foreach (var record in SplitRecords(buffer.ToString()))
-                    {
-                        writer.WriteLine(record);
-                        rowsWritten++;
-                        if (table.Rows.Count < PreviewLimit) AppendPreviewRow(record);
-                    }
-
-                    processed += rows.Count;
-                    progress?.Report(new ListQueryProgress(processed, total, number, batchCount));
-                }
-
-                void WriteHeader() =>
-                    ReportExportWriter.WriteCsvRecord(writer, merger.OutputColumns.Append(definition.StatusColumn));
-
-                void AddColumns(string[] databaseColumns)
-                {
-                    foreach (var column in sourceColumns) table.Columns.Add(column, typeof(string));
-                    for (var i = 0; i < databaseColumns.Count(); i++) table.Columns.Add(merger.OutputColumns[sourceColumns.Length + i], typeof(string));
-                    table.Columns.Add(definition.StatusColumn, typeof(string));
-                }
-
-                void AppendPreviewRow(string line)
-                {
-                    var values = SplitRecord(line);
-                    if (values.Length != table.Columns.Count) return;
-                    table.Rows.Add(values.Cast<object>().ToArray());
-                }
+                processed += rows.Count;
+                progress?.Report(new ListQueryProgress(processed, total, number, batchCount));
             }
         }
         catch
         {
-            staged.Dispose();
+            writer.Dispose();
             throw;
         }
     }
@@ -239,7 +202,7 @@ public sealed class ListReportQueryService : IListReportQueryService
             for (var i = 0; i < columns.Count; i++)
             {
                 var index = i < keyIndex ? i : i + 1;
-                values[i] = ResultMerger.FormatValue(reader.IsDBNull(index) ? null : reader.GetValue(index));
+                values[i] = StageValueFormatter.Format(reader.IsDBNull(index) ? null : reader.GetValue(index));
             }
             rowsOut.Add(new BatchRow(key, values));
         }
@@ -319,50 +282,6 @@ public sealed class ListReportQueryService : IListReportQueryService
         "bool" => NpgsqlDbType.Array | NpgsqlDbType.Boolean,
         _ => throw new NotSupportedException($"Тип колонки '{type}' не поддерживается")
     };
-
-    /// <summary>Делит CSV-поток на записи с учётом кавычек и переводов строк внутри значений.</summary>
-    private static IEnumerable<string> SplitRecords(string text)
-    {
-        var start = 0;
-        var inQuotes = false;
-        for (var i = 0; i < text.Length; i++)
-        {
-            var ch = text[i];
-            if (ch == '"') inQuotes = !inQuotes;
-            if (inQuotes || (ch != '\r' && ch != '\n')) continue;
-
-            if (i > start) yield return text[start..i];
-            if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
-            start = i + 1;
-        }
-        if (start < text.Length) yield return text[start..];
-    }
-
-    private static string[] SplitRecord(string line)
-    {
-        var fields = new List<string>();
-        var builder = new System.Text.StringBuilder();
-        var inQuotes = false;
-        for (var i = 0; i < line.Length; i++)
-        {
-            var ch = line[i];
-            if (inQuotes)
-            {
-                if (ch == '"')
-                {
-                    if (i + 1 < line.Length && line[i + 1] == '"') { builder.Append('"'); i++; }
-                    else inQuotes = false;
-                }
-                else builder.Append(ch);
-                continue;
-            }
-            if (ch == '"') { inQuotes = true; continue; }
-            if (ch == ';') { fields.Add(builder.ToString()); builder.Clear(); continue; }
-            builder.Append(ch);
-        }
-        fields.Add(builder.ToString());
-        return fields.ToArray();
-    }
 
     private sealed record BatchRows(string[] Columns, IReadOnlyList<BatchRow> Rows);
 }

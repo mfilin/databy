@@ -1,5 +1,5 @@
 using System.Data;
-using System.Globalization;
+using Databy.Reports.Providers.Shared;
 
 namespace Databy.Reports.Input;
 
@@ -62,10 +62,9 @@ public sealed class ResultMerger
     }
 
     /// <summary>
-    /// Пишет итоговые строки пакета в stage стазу в исходном порядке.
-    /// Возвращает число записанных строк.
+    /// Итоговые строки пакета в исходном порядке: значения уже в тексте stage.
     /// </summary>
-    public long Write(TextWriter writer, BatchResult batch)
+    public IEnumerable<string[]> Rows(BatchResult batch)
     {
         var lookup = new Dictionary<int, List<BatchRow>>(batch.DatabaseRows.Count);
         foreach (var row in batch.DatabaseRows)
@@ -78,34 +77,42 @@ public sealed class ResultMerger
             list.Add(row);
         }
 
-        long written = 0;
         foreach (var source in batch.SourceRows)
         {
             if (source.Error is { } error)
             {
-                WriteRecord(writer, source.Cells, null, InputErrorPrefix + error);
-                written++;
+                yield return Record(source.Cells, null, InputErrorPrefix + error);
                 continue;
             }
 
             if (lookup.TryGetValue(source.RowId, out var matches))
             {
                 foreach (var match in matches)
-                {
-                    WriteRecord(writer, source.Cells, match.Values, FoundStatus);
-                    written++;
-                }
+                    yield return Record(source.Cells, match.Values, FoundStatus);
                 continue;
             }
 
-            WriteRecord(writer, source.Cells, null, NotFoundStatus);
+            yield return Record(source.Cells, null, NotFoundStatus);
+        }
+    }
+
+    /// <summary>
+    /// Пишет итоговые строки пакета в stage сразу в исходном порядке.
+    /// Возвращает число записанных строк.
+    /// </summary>
+    public long Write(TextWriter writer, BatchResult batch)
+    {
+        long written = 0;
+        foreach (var values in Rows(batch))
+        {
+            WriteRecord(writer, values);
             written++;
         }
 
         return written;
     }
 
-    private void WriteRecord(TextWriter writer, IReadOnlyList<string> cells, IReadOnlyList<string>? databaseValues, string status)
+    private string[] Record(IReadOnlyList<string> cells, IReadOnlyList<string>? databaseValues, string status)
     {
         var values = new string[_sourceColumns.Count + _databaseColumns.Count + 1];
         for (var i = 0; i < _sourceColumns.Count; i++)
@@ -113,7 +120,7 @@ public sealed class ResultMerger
         for (var i = 0; i < _databaseColumns.Count; i++)
             values[_sourceColumns.Count + i] = databaseValues is not null && i < databaseValues.Count ? databaseValues[i] : "";
         values[^1] = status;
-        WriteRecord(writer, values);
+        return values;
     }
 
     private static void WriteRecord(TextWriter writer, IEnumerable<string> values) =>
@@ -122,13 +129,5 @@ public sealed class ResultMerger
     private static string Field(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
 
     /// <summary>Форматирование значения из БД в текст stage (пустое = пустая строка).</summary>
-    public static string FormatValue(object? value) => value switch
-    {
-        null or DBNull => "",
-        bool flag => flag ? "True" : "False",
-        DateTime date => date.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-        DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture) ?? "",
-        _ => value.ToString() ?? ""
-    };
+    public static string FormatValue(object? value) => StageValueFormatter.Format(value);
 }
