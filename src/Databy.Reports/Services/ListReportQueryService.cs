@@ -1,6 +1,7 @@
 using System.Globalization;
 using Databy.Reports.Catalog;
 using Databy.Reports.Input;
+using Databy.Reports.Providers.Postgres;
 using Databy.Reports.Providers.Shared;
 using Npgsql;
 using NpgsqlTypes;
@@ -19,7 +20,14 @@ public sealed class ListReportQueryService : IListReportQueryService
 
     public ListReportQueryService(IApplicationSettings settings) => _settings = settings;
 
-    public async Task<ReportQueryResult> ExecuteAsync(ReportDefinition report,
+    public Task<ReportQueryResult> ExecuteAsync(ReportDefinition report,
+        IReadOnlyDictionary<string, object?> parameters,
+        InputStage input,
+        IProgress<ListQueryProgress>? progress,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(report, null, parameters, input, progress, cancellationToken);
+
+    internal async Task<ReportQueryResult> ExecuteAsync(ReportDefinition report, ConnectionSettings? sourceConnection,
         IReadOnlyDictionary<string, object?> parameters,
         InputStage input,
         IProgress<ListQueryProgress>? progress,
@@ -29,7 +37,7 @@ public sealed class ListReportQueryService : IListReportQueryService
             throw new InvalidOperationException(
                 $"Выполнение отчётов по списку с routine.kind '{report.Routine.Kind}' пока не поддерживается");
 
-        var connectionSettings = ConnectionFor(report);
+        var connectionSettings = sourceConnection ?? PostgresConnection.Resolve(_settings, report);
 
         var definition = report.Input ?? throw new InvalidOperationException(
             $"Отчёт {report.Code} не описывает список значений (секция input)");
@@ -110,19 +118,6 @@ public sealed class ListReportQueryService : IListReportQueryService
             writer.Dispose();
             throw;
         }
-    }
-
-    private ConnectionSettings ConnectionFor(ReportDefinition report)
-    {
-        var connection = _settings.GetConnection(report.Source);
-        if (!string.Equals(connection.Type, ConnectionTypes.Postgres, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                $"Отчёт '{report.Code}' использует подключение '{connection.Name}' типа " +
-                $"'{connection.Type}', которое пока не поддерживается");
-        }
-
-        return connection;
     }
 
     private static void ValidateContract(ReportDefinition report, InputDefinition definition,

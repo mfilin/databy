@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Databy.Reports.Catalog;
 using Databy.Reports.Export;
+using Databy.Reports.Providers.Postgres;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -15,10 +16,15 @@ public sealed partial class PostgresReportQueryService : IReportQueryService
 
     public PostgresReportQueryService(IApplicationSettings settings) => _settings = settings;
 
-    public async Task<ReportQueryResult> ExecuteAsync(ReportDefinition report, IReadOnlyDictionary<string, object?> parameters, CancellationToken cancellationToken = default)
+    public Task<ReportQueryResult> ExecuteAsync(ReportDefinition report,
+        IReadOnlyDictionary<string, object?> parameters, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(report, null, parameters, cancellationToken);
+
+    internal async Task<ReportQueryResult> ExecuteAsync(ReportDefinition report, ConnectionSettings? sourceConnection,
+        IReadOnlyDictionary<string, object?> parameters, CancellationToken cancellationToken)
     {
         var routineCommand = BuildCommand(report, parameters);
-        var connectionSettings = ConnectionFor(report);
+        var connectionSettings = sourceConnection ?? PostgresConnection.Resolve(_settings, report);
 
         await using var connection = new NpgsqlConnection(connectionSettings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
@@ -61,19 +67,6 @@ public sealed partial class PostgresReportQueryService : IReportQueryService
             staged.Dispose();
             throw;
         }
-    }
-
-    private ConnectionSettings ConnectionFor(ReportDefinition report)
-    {
-        var connection = _settings.GetConnection(report.Source);
-        if (!string.Equals(connection.Type, ConnectionTypes.Postgres, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                $"Отчёт '{report.Code}' использует подключение '{connection.Name}' типа " +
-                $"'{connection.Type}', которое пока не поддерживается");
-        }
-
-        return connection;
     }
 
     public static RoutineCommand BuildCommand(ReportDefinition report, IReadOnlyDictionary<string, object?> values)

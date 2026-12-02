@@ -1,5 +1,7 @@
 using Databy.Reports.Catalog;
 using Databy.Reports.Export;
+using Databy.Reports.Providers;
+using Databy.Reports.Providers.Postgres;
 using Databy.Reports.Services;
 using Databy.Reports.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,8 +18,12 @@ public static class ServiceRegistration
         services.AddSingleton<IReportAuditService, SerilogReportAuditService>();
         services.AddSingleton<ReportCatalogLoader>();
         services.AddSingleton<IReportCatalogService, ReportCatalogService>();
-        services.AddSingleton<IReportQueryService, PostgresReportQueryService>();
-        services.AddSingleton<IListReportQueryService, ListReportQueryService>();
+        services.AddSingleton<PostgresReportQueryService>();
+        services.AddSingleton<ListReportQueryService>();
+        services.AddSingleton<IReportDataProvider, PostgresProvider>();
+        services.AddSingleton<ReportQueryRouter>();
+        services.AddSingleton<IReportQueryService>(provider => provider.GetRequiredService<ReportQueryRouter>());
+        services.AddSingleton<IListReportQueryService>(provider => provider.GetRequiredService<ReportQueryRouter>());
         services.AddSingleton<ReportExportWriter>();
         services.AddSingleton<IReportExportService, ReportExportService>();
         services.AddTransient<MainWindowViewModel>();
