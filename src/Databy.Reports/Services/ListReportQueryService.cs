@@ -1,4 +1,3 @@
-using System.Globalization;
 using Databy.Reports.Catalog;
 using Databy.Reports.Input;
 using Databy.Reports.Providers.Postgres;
@@ -43,6 +42,8 @@ public sealed class ListReportQueryService : IListReportQueryService
             $"Отчёт {report.Code} не описывает список значений (секция input)");
 
         var writer = new ListResultWriter(PreviewLimit);
+        var contract = new ListContractValidator(report.Routine.Name);
+        var keyReader = new InputKeyReader(input, definition);
         var processed = 0L;
         long total;
 
@@ -80,7 +81,10 @@ public sealed class ListReportQueryService : IListReportQueryService
 
             if (!writer.SchemaKnown)
             {
-                var empty = await QueryBatchAsync(connection, report, definition, input, parameters, [], 1, cancellationToken);
+                var empty = await QueryBatchAsync(
+                    connection, report, definition, keyReader, contract, parameters, [], 1,
+                    cancellationToken);
+                contract.ValidateColumns(empty.Columns, 1);
                 writer.Start(sourceColumns, empty.Columns, definition.StatusColumn);
             }
 
@@ -94,18 +98,19 @@ public sealed class ListReportQueryService : IListReportQueryService
             async Task FlushBatchAsync(List<InputRow> rows, int number)
             {
                 var valid = rows.Where(row => row.Error is null).ToArray();
-                var database = await QueryBatchAsync(connection, report, definition, input, parameters, valid, number, cancellationToken);
+                var database = await QueryBatchAsync(
+                    connection, report, definition, keyReader, contract, parameters, valid, number,
+                    cancellationToken);
+                contract.ValidateColumns(database.Columns, number);
                 if (!writer.SchemaKnown)
                 {
                     writer.Start(sourceColumns, database.Columns, definition.StatusColumn);
                 }
-                else if (!writer.Matches(database.Columns))
-                {
-                    throw new InvalidOperationException(
-                        $"Функция {report.Routine.Name}: набор колонок пакета {number} отличается от предыдущих");
-                }
 
-                ValidateKeys(report, database, valid, number);
+                contract.ValidateKeys(
+                    valid.Select(row => row.RowId).ToArray(),
+                    database.Rows.Select(row => row.RowId).ToArray(),
+                    number);
 
                 writer.WriteBatch(new BatchResult(rows.ToArray(), database.Rows));
 
@@ -132,33 +137,13 @@ public sealed class ListReportQueryService : IListReportQueryService
             RoutineCatalog.RequireInput(report, arguments, column.Name, ArrayType(column.Type));
     }
 
-    private static void ValidateKeys(ReportDefinition report, BatchRows batch, IReadOnlyList<InputRow> source, int batchNumber)
-    {
-        var keys = batch.Rows.Select(row => row.RowId).ToArray();
-        for (var i = 1; i < keys.Length; i++)
-        {
-            if (keys[i] < keys[i - 1])
-                throw new InvalidOperationException(
-                    $"Функция {report.Routine.Name}: результат пакета {batchNumber} не отсортирован по row_id (row_id={keys[i]})");
-        }
-
-        var sent = source.Select(row => row.RowId).ToArray();
-        var position = 0;
-        foreach (var key in keys)
-        {
-            while (position < sent.Length && sent[position] < key) position++;
-            if (position >= sent.Length || sent[position] != key)
-                throw new InvalidOperationException(
-                    $"Функция {report.Routine.Name}: пакет {batchNumber} вернул чужой row_id={key}");
-        }
-    }
-
     private async Task<BatchRows> QueryBatchAsync(NpgsqlConnection connection, ReportDefinition report,
-        InputDefinition definition, InputStage stage, IReadOnlyDictionary<string, object?> parameters,
+        InputDefinition definition, InputKeyReader keyReader, ListContractValidator contract,
+        IReadOnlyDictionary<string, object?> parameters,
         IReadOnlyList<InputRow> rows, int batchNumber, CancellationToken cancellationToken)
     {
         var routineCommand = PostgresReportQueryService.BuildCommand(report, parameters);
-        var arrays = BuildArrays(definition, stage, rows).ToArray();
+        var arrays = BuildArrays(definition, keyReader, rows).ToArray();
         var names = new List<string>();
         foreach (var parameter in report.Parameters) names.Add($"{parameter.Name} => @{parameter.Name}");
         names.Add($"{definition.RowIdParameter} => @{definition.RowIdParameter}");
@@ -185,14 +170,13 @@ public sealed class ListReportQueryService : IListReportQueryService
         if (keyIndex < 0)
             throw new InvalidOperationException(
                 $"Функция {report.Routine.Name}: нет колонки результата '{definition.ResultKey}' в пакете {batchNumber}");
+        contract.ValidateResultKey(true, reader.GetFieldType(keyIndex), batchNumber);
 
         var rowsOut = new List<BatchRow>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            if (reader.IsDBNull(keyIndex))
-                throw new InvalidOperationException(
-                    $"Функция {report.Routine.Name}: пустой '{definition.ResultKey}' в пакете {batchNumber}");
-            var key = Convert.ToInt32(reader.GetValue(keyIndex), CultureInfo.InvariantCulture);
+            var key = contract.ReadRowId(
+                reader.IsDBNull(keyIndex) ? null : reader.GetValue(keyIndex), batchNumber);
             var values = new string[columns.Count];
             for (var i = 0; i < columns.Count; i++)
             {
@@ -206,46 +190,25 @@ public sealed class ListReportQueryService : IListReportQueryService
     }
 
     private static IEnumerable<(string Name, NpgsqlDbType Type, object Value)> BuildArrays(
-        InputDefinition definition, InputStage stage, IReadOnlyList<InputRow> rows)
+        InputDefinition definition, InputKeyReader keyReader, IReadOnlyList<InputRow> rows)
     {
         yield return (definition.RowIdParameter, NpgsqlDbType.Array | NpgsqlDbType.Integer,
             rows.Select(row => row.RowId).ToArray());
 
         foreach (var column in definition.Columns)
         {
-            // Индекс берётся из сохранённого сопоставления, а не из порядка колонок в YAML.
-            var index = stage.GetSourceIndex(column.Name);
             var type = column.Type.ToLowerInvariant();
             object value = type switch
             {
-                "string" => rows.Select(row => CellOrNull(row, index)).ToArray(),
-                "int" => rows.Select(row => Parse<int>(row, index, column)).ToArray(),
-                "decimal" => rows.Select(row => Parse<decimal>(row, index, column)).ToArray(),
-                "date" => rows.Select(row => Parse<DateOnly>(row, index, column)).ToArray(),
-                "bool" => rows.Select(row => Parse<bool>(row, index, column)).ToArray(),
+                "string" => rows.Select(row => keyReader.CellOrNull(row, column)).ToArray(),
+                "int" => rows.Select(row => keyReader.Parse<int>(row, column)).ToArray(),
+                "decimal" => rows.Select(row => keyReader.Parse<decimal>(row, column)).ToArray(),
+                "date" => rows.Select(row => keyReader.Parse<DateOnly>(row, column)).ToArray(),
+                "bool" => rows.Select(row => keyReader.Parse<bool>(row, column)).ToArray(),
                 _ => throw new NotSupportedException($"Тип колонки '{column.Type}' не поддерживается")
             };
             yield return (column.Name, ArrayTypeOf(type), value);
         }
-    }
-
-    private static string Cell(InputRow row, int index) => index < row.Cells.Count ? row.Cells[index] : "";
-
-    /// <summary>Пустое значение, включая строку, уходит в БД как NULL.</summary>
-    private static string? CellOrNull(InputRow row, int index)
-    {
-        var value = Cell(row, index);
-        return string.IsNullOrWhiteSpace(value) ? null : value;
-    }
-
-    /// <summary>Разбор значения теми же правилами, что и при проверке списка.</summary>
-    private static T? Parse<T>(InputRow row, int index, InputColumnDefinition column) where T : struct
-    {
-        var value = Cell(row, index);
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        if (InputValue.TryParse(value, column.Type, out var parsed) && parsed is T typed) return typed;
-        throw new InvalidOperationException(
-            $"Не удалось разобрать значение ключевой колонки '{column.Name}' как {column.Type}.");
     }
 
     private static string[] ScalarType(string type) => type.ToLowerInvariant() switch
