@@ -193,6 +193,7 @@ public sealed class ClickHouseFixture : IAsyncLifetime
         "SETTINGS readonly = 2, max_execution_time = 60, max_memory_usage = 4000000000, " +
         "max_result_rows = 1000000, max_result_bytes = 1000000000",
         $"GRANT SELECT ON reports.* TO {ReadOnlyUser}",
+        $"GRANT SELECT ON demo.* TO {ReadOnlyUser}",
         $"GRANT SELECT ON system.processes TO {ReadOnlyUser}",
         $"GRANT CREATE TEMPORARY TABLE ON *.* TO {ReadOnlyUser}",
         $"DROP USER IF EXISTS {ReadOnlyOnceUser}",
@@ -200,6 +201,7 @@ public sealed class ClickHouseFixture : IAsyncLifetime
         "SETTINGS readonly = 1, max_execution_time = 60, max_memory_usage = 4000000000, " +
         "max_result_rows = 1000000, max_result_bytes = 1000000000",
         $"GRANT SELECT ON reports.* TO {ReadOnlyOnceUser}",
+        $"GRANT SELECT ON demo.* TO {ReadOnlyOnceUser}",
         $"GRANT SELECT ON system.processes TO {ReadOnlyOnceUser}"
     ];
 }

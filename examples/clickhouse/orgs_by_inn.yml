@@ -1,0 +1,30 @@
+code: ch.orgs_by_inn
+title: Организации по списку ИНН (ClickHouse)
+source: ch
+routine:
+  kind: query
+  file: orgs_by_inn.sql
+  timeout_sec: 600
+parameters:
+  - name: p_asof
+    type: date
+    db_type: Date
+    label: Дата актуальности
+    required: true
+    default: today
+input:
+  label: Список ИНН
+  max_rows: 1000000
+  batch_size: 100000
+  row_id_parameter: p_row_id
+  result_key: row_id
+  status_column: Статус поиска
+  columns:
+    - { name: p_inn, type: string, label: ИНН, required: true }
+result:
+  sheet: Организации
+  columns:
+    inn: { title: ИНН }
+    name: { title: Название }
+    status: { title: Статус }
+roles: [admin, user]

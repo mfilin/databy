@@ -15,6 +15,13 @@
     <None Include="..\..\db\demo.sql" Link="db\demo.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\catalog_t2\**\*.yml" Link="fixtures\catalog_t2\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\examples\clickhouse\schema.sql" Link="clickhouse\schema.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\clickhouse\catalog.version" Link="clickhouse-examples\catalog.version" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\clickhouse\sales_by_cities.yml" Link="clickhouse-examples\sales_by_cities.yml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\clickhouse\sales_by_cities.sql" Link="clickhouse-examples\sales_by_cities.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\clickhouse\orgs_by_inn.yml" Link="clickhouse-examples\orgs_by_inn.yml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\clickhouse\orgs_by_inn.sql" Link="clickhouse-examples\orgs_by_inn.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\clickhouse\orgs_by_inn_date.yml" Link="clickhouse-examples\orgs_by_inn_date.yml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\examples\clickhouse\orgs_by_inn_date.sql" Link="clickhouse-examples\orgs_by_inn_date.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\temp\catalog\catalog.version" Link="demo-catalog\catalog.version" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\temp\catalog\**\*.yml" Link="demo-catalog\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -59,7 +59,7 @@ sudo apt-get install -y libx11-6 libice6 libsm6 libfontconfig1 libfreetype6 \
 - Имя подключения начинается с буквы и содержит только буквы, цифры, `_` и `-`; имена сравниваются без учёта регистра.
 - `DefaultConnection` задаёт подключение по умолчанию. Если он не указан, используется `main`, иначе единственное подключение. Если подключений несколько и `main` среди них нет, при запуске отчёта появится ошибка «Не задано подключение по умолчанию».
 - Отчёт выбирает подключение через `source` в YAML; без `source` используется подключение по умолчанию. `source` — имя из секции `Connections` (без учёта регистра). Неизвестный `source` завершается ошибкой со списком известных имён.
-- ClickHouse-отчёты выполняются через тот же интерфейс, что и PostgreSQL: обычные `kind: query` и `kind: view`. Отчёты по списку для ClickHouse появятся в следующем релизе.
+- ClickHouse-отчёты выполняются через тот же интерфейс, что и PostgreSQL: обычные `kind: query` и `kind: view`, а также отчёты по списку значений (`kind: query` + секция `input`).
 
 ### Переменные окружения
 
@@ -151,9 +151,9 @@ input:                          # описание списка значений
 - `result_key` не пуст, `status_column` не равен `result_key`;
 - типы колонок: `string`, `int`, `decimal`, `date`, `bool`;
 - `1 ≤ batch_size ≤ max_rows`, `1 ≤ max_rows ≤ 1 000 000`;
-- `routine.kind` — `function` или `query` (для `query` SQL-файл пока только валидируется).
+- `routine.kind` — `function` (PostgreSQL) или `query` (ClickHouse; для `query` SQL-файл обязателен).
 
-Нарушение любого правила — ошибка файла: отчёт не попадает в каталог, остальные отчёты загружаются. Запуск отчётов по списку пока не реализован — секция только валидируется.
+Нарушение любого правила — ошибка файла: отчёт не попадает в каталог, остальные отчёты загружаются. PostgreSQL выполняет `function` с массивами ключей; ClickHouse выполняет `query` через временную таблицу `input_keys` (см. [Списки на ClickHouse](#списки-на-clickhouse)).
 
 ## SQL-файлы каталога (`kind: query`)
 
@@ -202,7 +202,7 @@ parameters:
 
 ## ClickHouse
 
-Отчёты ClickHouse подключаются по HTTP (порт по умолчанию `8123`) и запускаются из того же интерфейса, что и PostgreSQL. Поддерживаются обычные отчёты `kind: query` и `kind: view`; отчёты по списку пока завершаются сообщением «Отчёты по списку для ClickHouse будут в следующем релизе».
+Отчёты ClickHouse подключаются по HTTP (порт по умолчанию `8123`) и запускаются из того же интерфейса, что и PostgreSQL. Поддерживаются обычные отчёты `kind: query` и `kind: view`, а также отчёты по списку значений на `kind: query`.
 
 ```json
 {
@@ -228,8 +228,9 @@ SETTINGS readonly = 2,
          max_result_bytes = 1000000000;
 
 GRANT SELECT ON reports.* TO databy_ro;
+GRANT SELECT ON demo.* TO databy_ro;              -- таблицы, которые читают отчёты
 GRANT SELECT ON system.processes TO databy_ro;   -- нужно для KILL QUERY при отмене
-GRANT CREATE TEMPORARY TABLE ON *.* TO databy_ro; -- понадобится отчётам по списку
+GRANT CREATE TEMPORARY TABLE ON *.* TO databy_ro; -- нужно отчётам по списку
 ```
 
 Рекомендуемый профиль — `readonly = 2`: он разрешает менять `max_execution_time`, `join_use_nulls` и создавать временные таблицы. Для `readonly = 2` клиент включает gzip (`AcceptEncoding = gzip`); snappy не используется.
@@ -244,6 +245,59 @@ GRANT CREATE TEMPORARY TABLE ON *.* TO databy_ro; -- понадобится от
 - после отмены временный stage-файл удаляется;
 - результат читается потоково; в предпросмотр попадает не более 5000 строк, полное число строк сохраняется;
 - пустой результат сохраняет колонки без строк; `result.hide`, заголовки и форматы колонок применяются на этапе экспорта, как для PostgreSQL.
+
+### Списки на ClickHouse
+
+Отчёты по списку на ClickHouse используют только `routine.kind: query`: представления не подходят, потому что временная таблица HTTP-сессии в них не видна.
+
+1. На каждый запуск открывается отдельная HTTP-сессия (`UseSession`, уникальный `session_id`). Время её жизни задаётся параметром `session_timeout` от `timeout_sec + 30` секунд до серверного `max_session_timeout` (не менее 60 секунд). В сессии создаётся `CREATE TEMPORARY TABLE input_keys (row_id UInt32, <ключевые колонки>)`; имена ключевых колонок берутся из `input.columns[].name`, типы — из YAML (`date` → `Date`, `int` → `Int64`, `decimal` → `Decimal(18,2)`, `string` → `String`, `bool` → `Bool`), для необязательных колонок добавляется `Nullable(...)`.
+2. Корректные строки списка (без `__error`) вставляются последовательно порциями `batch_size` через `InsertBinaryAsync`. Пустое необязательное значение передаётся как `NULL`. Пока идёт загрузка, прогресс показывает, сколько ключей уже загружено.
+3. Один раз выполняется SQL-файл отчёта. `join_use_nulls = 1` включается приложением. Если корректных строк нет, запрос всё равно выполняется с пустой `input_keys`, чтобы получить схему результата.
+4. Результат читается потоком и сливается с исходным списком порциями `batch_size`: в памяти только текущая порция и одна строка опережающего чтения. Строки без результата получают статус «Не найдено», строки с ошибкой ввода — «Ошибка во входных данных: причина», несколько строк БД на один ключ дают несколько строк результата (1:N).
+5. В `finally` той же сессией выполняется `DROP TEMPORARY TABLE IF EXISTS input_keys`. Ошибки очистки только логируются; значения ключей в логи и сообщения не попадают.
+
+Шаблон SQL-файла:
+
+```sql
+SELECT
+    k.row_id AS row_id,
+    o.inn AS inn,
+    o.name AS name,
+    o.status AS status
+FROM input_keys AS k
+ASOF INNER JOIN demo.orgs AS o
+    ON k.p_inn = o.inn AND k.p_dt >= o.valid_from
+WHERE o.valid_to > k.p_dt
+ORDER BY k.row_id
+```
+
+Если дата актуальности общая для всего списка (обычный параметр отчёта), `ASOF` требует колонку левой таблицы в условии неравенства. Добавьте дату колонкой в подзапрос — так сделан пример `orgs_by_inn.sql`:
+
+```sql
+SELECT
+    k.row_id AS row_id,
+    o.inn AS inn,
+    o.name AS name,
+    o.status AS status
+FROM (
+    SELECT row_id, p_inn, {p_asof:Date} AS asof_date
+    FROM input_keys
+) AS k
+ASOF INNER JOIN demo.orgs AS o
+    ON k.p_inn = o.inn AND k.asof_date >= o.valid_from
+WHERE o.valid_to > k.asof_date
+ORDER BY k.row_id
+```
+
+Правила:
+
+- SQL обязан завершаться `ORDER BY row_id` по возрастанию (допустимы дополнительные ключи сортировки после `row_id`: `ORDER BY k.row_id, o.name`); без этого или при `DESC` отчёт завершается ошибкой контракта;
+- используйте внутренний `ASOF JOIN`/`JOIN`: ненайденные ключи не возвращаются и получают в приложении статус «Не найдено»;
+- `row_id` возвращается из `input_keys` без изменений; чужой или убывающий `row_id` — ошибка контракта без вывода значения ключа;
+- `join_use_nulls = 1` уже включён, поэтому отсутствующие поля `LEFT JOIN` приходят как `NULL`;
+- имена `input_keys` в отчёте с секцией `input` зарезервированы.
+
+Готовые примеры: `examples/clickhouse/orgs_by_inn.*` (общая дата) и `examples/clickhouse/orgs_by_inn_date.*` (дата в каждой строке).
 
 ### Форматирование значений
 

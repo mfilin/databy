@@ -1,0 +1,25 @@
+code: ch.orgs_by_inn_date
+title: Организации по списку ИНН и дате (ClickHouse)
+source: ch
+routine:
+  kind: query
+  file: orgs_by_inn_date.sql
+  timeout_sec: 600
+parameters: []
+input:
+  label: Список ИНН и дат
+  max_rows: 1000000
+  batch_size: 100000
+  row_id_parameter: p_row_id
+  result_key: row_id
+  status_column: Статус поиска
+  columns:
+    - { name: p_inn, type: string, label: ИНН, required: true }
+    - { name: p_dt, type: date, label: Дата, required: true }
+result:
+  sheet: Организации
+  columns:
+    inn: { title: ИНН }
+    name: { title: Название }
+    status: { title: Статус }
+roles: [admin, user]
