@@ -1,0 +1,25 @@
+<clickhouse>
+  <!-- Пароль только для локального спайка; в репозиторий попадает осознанно.
+       Пользователи spike_ro2 / spike_ro1 создаются SQL-скриптом: пользователи,
+       описанные в users.xml, доступны только для чтения, и выдать им GRANT нельзя. -->
+  <profiles>
+    <spike_admin_profile>
+      <readonly>0</readonly>
+      <max_memory_usage>0</max_memory_usage>
+      <log_queries>1</log_queries>
+      <log_query_settings>1</log_query_settings>
+    </spike_admin_profile>
+  </profiles>
+
+  <users>
+    <spike_admin>
+      <password>spike_admin</password>
+      <networks>
+        <ip>::/0</ip>
+      </networks>
+      <profile>spike_admin_profile</profile>
+      <quota>default</quota>
+      <access_management>1</access_management>
+    </spike_admin>
+  </users>
+</clickhouse>

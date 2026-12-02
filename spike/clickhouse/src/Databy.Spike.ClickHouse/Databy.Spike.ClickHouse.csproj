@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Databy.Spike.ClickHouse</RootNamespace>
+    <AssemblyName>Databy.Spike.ClickHouse</AssemblyName>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Версия закреплена: 1.5.0 опубликована 2026-09-28 (старше двух недель). -->
+    <PackageReference Include="ClickHouse.Driver" Version="1.5.0" />
+  </ItemGroup>
+</Project>

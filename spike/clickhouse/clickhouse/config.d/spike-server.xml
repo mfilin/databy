@@ -1,0 +1,14 @@
+<clickhouse>
+  <!-- Часовой пояс «как на сервере заказчика»: значения Date/DateTime
+       должны показываться в поясе колонки, без перевода. -->
+  <timezone>Europe/Moscow</timezone>
+
+  <!-- HTTP-интерфейс: локальный спайк без TLS. -->
+  <http_port>8123</http_port>
+
+  <!-- Без этого образ слушает только loopback контейнера и порт-маппинг не работает. -->
+  <listen_host>0.0.0.0</listen_host>
+
+  <!-- Время жизни HTTP-сессии: по умолчанию 60 секунд простоя. -->
+  <default_session_timeout>600</default_session_timeout>
+</clickhouse>

@@ -1,0 +1,4 @@
+# Generated spike artifacts (never commit)
+out/
+data/
+*.local.json

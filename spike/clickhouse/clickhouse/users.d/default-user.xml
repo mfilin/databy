@@ -1,0 +1,12 @@
+<clickhouse>
+  <!-- Пользователь default не должен быть доступен снаружи контейнера:
+       спайк использует только spike_admin, spike_ro2 и spike_ro1. -->
+  <users>
+    <default>
+      <networks>
+        <ip>::1</ip>
+        <ip>127.0.0.1</ip>
+      </networks>
+    </default>
+  </users>
+</clickhouse>

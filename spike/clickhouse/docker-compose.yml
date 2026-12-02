@@ -1,0 +1,56 @@
+name: databy-spike-clickhouse
+
+# Два сервера ClickHouse: версия заказчика и следующая ветка.
+# Теги можно переопределить: CLICKHOUSE_259_TAG / CLICKHOUSE_268_TAG.
+x-clickhouse: &clickhouse
+  image: clickhouse/clickhouse-server
+  restart: unless-stopped
+  ulimits:
+    nofile:
+      soft: 262144
+      hard: 262144
+
+services:
+  ch259:
+    <<: *clickhouse
+    image: clickhouse/clickhouse-server:${CLICKHOUSE_259_TAG:-25.9.2.1}
+    container_name: databy-spike-ch259
+    ports:
+      - "18123:8123"
+      - "19000:9000"
+    volumes:
+      - ./clickhouse/users.d:/etc/clickhouse-server/users.d:ro
+      - ./clickhouse/config.d:/etc/clickhouse-server/config.d:ro
+      - ch259-data:/var/lib/clickhouse
+      - ch259-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  ch268:
+    <<: *clickhouse
+    image: clickhouse/clickhouse-server:${CLICKHOUSE_268_TAG:-26.8.26.12}
+    container_name: databy-spike-ch268
+    ports:
+      - "28123:8123"
+      - "29000:9000"
+    volumes:
+      - ./clickhouse/users.d:/etc/clickhouse-server/users.d:ro
+      - ./clickhouse/config.d:/etc/clickhouse-server/config.d:ro
+      - ch268-data:/var/lib/clickhouse
+      - ch268-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+volumes:
+  ch259-data:
+  ch259-logs:
+  ch268-data:
+  ch268-logs:
