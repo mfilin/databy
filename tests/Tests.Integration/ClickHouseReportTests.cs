@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text;
 using Databy.Reports.Catalog;
+using Databy.Reports.Export;
 using Databy.Reports.Providers.ClickHouse;
 using Databy.Reports.Services;
 
@@ -275,6 +277,54 @@ public sealed class ClickHouseReportTests(ClickHouseFixture fixture)
         Assert.Equal(typeof(string), result.Preview.Table.Columns["arr"]!.DataType);
         Assert.Equal(typeof(bool), result.Preview.Table.Columns["flag"]!.DataType);
         Assert.Equal(DBNull.Value, result.Preview.Table.Rows[0]["nullable_text"]);
+    }
+
+    [Fact]
+    public async Task ChT13_IntegerTypesExportAsNumericXlsxAndCsv()
+    {
+        var report = QueryReport(
+            """
+            SELECT
+                count() AS total,
+                toUInt32(4294967295) AS u32,
+                toUInt64(1234567890123) AS u64,
+                toInt8(-128) AS i8
+            FROM numbers(3)
+            """);
+
+        using var result = await Execute(report, NoParameters);
+
+        Assert.Equal(1, result.RowCount);
+        Assert.Equal(typeof(ulong), result.Preview.Table.Columns["total"]!.DataType);
+        Assert.Equal(typeof(uint), result.Preview.Table.Columns["u32"]!.DataType);
+        Assert.Equal(typeof(ulong), result.Preview.Table.Columns["u64"]!.DataType);
+        Assert.Equal(typeof(sbyte), result.Preview.Table.Columns["i8"]!.DataType);
+
+        var xlsxPath = Path.Combine(fixture.TempDirectory, "ch-integers.xlsx");
+        var csvPath = Path.Combine(fixture.TempDirectory, "ch-integers.csv");
+        new ReportExportWriter().Save(
+            result.Stage.Path, result.Preview.Table, xlsxPath, "CH", null, result.RowCount);
+        new ReportExportWriter().Save(
+            result.Stage.Path, result.Preview.Table, csvPath, null, null, result.RowCount);
+
+        using (var reader = ExcelDataReader.ExcelReaderFactory.CreateReader(File.OpenRead(xlsxPath)))
+        {
+            Assert.True(reader.Read());
+            Assert.True(reader.Read());
+            Assert.Equal(3d, reader.GetDouble(0));
+            Assert.Equal(4294967295d, reader.GetDouble(1));
+            Assert.Equal(1234567890123d, reader.GetDouble(2));
+            Assert.Equal(-128d, reader.GetDouble(3));
+            for (var column = 0; column < 4; column++)
+            {
+                Assert.Equal(typeof(double), reader.GetFieldType(column));
+                Assert.Equal("0", reader.GetNumberFormatString(column));
+            }
+        }
+
+        var csv = File.ReadAllLines(csvPath, Encoding.UTF8);
+        Assert.Equal("total;u32;u64;i8", csv[0]);
+        Assert.Equal("3;4294967295;1234567890123;-128", csv[1]);
     }
 
     private async Task<ReportQueryResult> Execute(ReportDefinition report,

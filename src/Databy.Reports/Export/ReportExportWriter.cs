@@ -142,9 +142,13 @@ public sealed class ReportExportWriter
                 var field = fields[sourceColumn];
                 if (field == NullMarker) continue;
                 var cell = worksheet.Cell(row, c + 1);
-                cell.Value = ToCellValue(field, schema.Columns[sourceColumn].DataType);
+                var type = schema.Columns[sourceColumn].DataType;
+                var cellValue = ToCellValue(field, type);
+                cell.Value = cellValue;
                 if (!string.IsNullOrWhiteSpace(visible[c].Format))
                     cell.Style.NumberFormat.Format = visible[c].Format;
+                else if (cellValue.IsNumber && IsInteger(type))
+                    cell.Style.NumberFormat.Format = "0";
             }
             row++;
         }
@@ -159,8 +163,27 @@ public sealed class ReportExportWriter
         if (type == typeof(DateTime)) return DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
         if (type == typeof(DateOnly)) return DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
         if (type == typeof(bool)) return bool.Parse(value);
-        if (type == typeof(byte) || type == typeof(short) || type == typeof(int) || type == typeof(long)) return long.Parse(value, CultureInfo.InvariantCulture);
+        if (type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort)
+            || type == typeof(int) || type == typeof(uint) || type == typeof(long))
+        {
+            return long.Parse(value, CultureInfo.InvariantCulture);
+        }
+
+        if (type == typeof(ulong))
+        {
+            // Excel хранит числа с двойной точностью: выше 2^53 значение
+            // нельзя записать числом без потери точности.
+            var number = ulong.Parse(value, CultureInfo.InvariantCulture);
+            return number <= ExactExcelIntegerLimit ? (long)number : value;
+        }
+
         if (type == typeof(float) || type == typeof(double) || type == typeof(decimal)) return double.Parse(value, CultureInfo.InvariantCulture);
         return value;
     }
+
+    private const ulong ExactExcelIntegerLimit = 1UL << 53;
+
+    private static bool IsInteger(Type type) =>
+        type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort)
+        || type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong);
 }

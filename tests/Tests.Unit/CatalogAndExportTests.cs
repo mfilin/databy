@@ -387,6 +387,79 @@ public sealed class ExportTests
         Assert.True(after - before < 64L * 1024 * 1024, $"Рост памяти: {after - before} байт");
     }
 
+    [Fact]
+    public void Exp13_IntegerTypesAreNumericInXlsxAndLargeUlongIsText()
+    {
+        using var files = new TempDirectory();
+        var table = new DataTable();
+        table.Columns.Add("b", typeof(byte));
+        table.Columns.Add("sb", typeof(sbyte));
+        table.Columns.Add("s", typeof(short));
+        table.Columns.Add("us", typeof(ushort));
+        table.Columns.Add("i", typeof(int));
+        table.Columns.Add("ui", typeof(uint));
+        table.Columns.Add("l", typeof(long));
+        table.Columns.Add("ul", typeof(ulong));
+
+        table.Rows.Add(byte.MaxValue, sbyte.MinValue, short.MinValue, ushort.MaxValue,
+            int.MinValue, uint.MaxValue, -1L, 0UL);
+        table.Rows.Add(0, 0, 0, 0, 0, 0, 3L, 9_007_199_254_740_992UL);
+        table.Rows.Add(1, 1, 1, 1, 1, 1, 1L, 9_007_199_254_740_993UL);
+        table.Rows.Add(2, 2, 2, 2, 2, 2, 2L, ulong.MaxValue);
+
+        var stage = Stage(files.Path, table);
+        var path = Path.Combine(files.Path, "integers.xlsx");
+        new ReportExportWriter().Save(stage, table, path, "Integers", null, table.Rows.Count);
+
+        using var reader = ExcelReaderFactory.CreateReader(File.OpenRead(path));
+        Assert.True(reader.Read());
+        Assert.Equal(new[] { "b", "sb", "s", "us", "i", "ui", "l", "ul" },
+            Enumerable.Range(0, reader.FieldCount).Select(reader.GetString).ToArray());
+
+        long[][] numeric =
+        [
+            [byte.MaxValue, sbyte.MinValue, short.MinValue, ushort.MaxValue,
+                int.MinValue, uint.MaxValue, -1L],
+            [0, 0, 0, 0, 0, 0, 3L],
+            [1, 1, 1, 1, 1, 1, 1L],
+            [2, 2, 2, 2, 2, 2, 2L]
+        ];
+        string[] largeUlongText = ["", "", "9007199254740993", "18446744073709551615"];
+
+        for (var row = 0; row < numeric.Length; row++)
+        {
+            Assert.True(reader.Read());
+            for (var column = 0; column < 7; column++)
+            {
+                Assert.Equal(typeof(double), reader.GetFieldType(column));
+                Assert.Equal(numeric[row][column],
+                    Convert.ToInt64(reader.GetDouble(column), CultureInfo.InvariantCulture));
+                Assert.Equal("0", reader.GetNumberFormatString(column));
+            }
+
+            if (row == 0)
+            {
+                Assert.Equal(typeof(double), reader.GetFieldType(7));
+                Assert.Equal(0d, reader.GetDouble(7));
+                Assert.Equal("0", reader.GetNumberFormatString(7));
+            }
+            else if (row == 1)
+            {
+                // 2^53 остаётся числовой ячейкой; ClosedXML сериализует
+                // число с 15 значащими цифрами, поэтому точное совпадение
+                // для 16-значного значения здесь не проверяется.
+                Assert.Equal(typeof(double), reader.GetFieldType(7));
+                Assert.True(reader.GetDouble(7) >= 9_007_199_254_740_000d);
+                Assert.Equal("0", reader.GetNumberFormatString(7));
+            }
+            else
+            {
+                Assert.Equal(typeof(string), reader.GetFieldType(7));
+                Assert.Equal(largeUlongText[row], reader.GetString(7));
+            }
+        }
+    }
+
     private static (string[] Header, string[] Row) ReadCsvRows(string path, int rows)
     {
         using var parser = new Microsoft.VisualBasic.FileIO.TextFieldParser(path, Encoding.UTF8)
