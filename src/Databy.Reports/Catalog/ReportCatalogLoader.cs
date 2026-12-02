@@ -13,7 +13,7 @@ public sealed class ReportCatalogLoader
     private static readonly HashSet<string> ParameterTypes = new(StringComparer.OrdinalIgnoreCase)
         { "date", "daterange", "int", "decimal", "string", "bool", "lookup" };
     private static readonly HashSet<string> UnsupportedTypes = new(StringComparer.OrdinalIgnoreCase) { "daterange", "lookup" };
-    private static readonly HashSet<string> RoutineKinds = new(StringComparer.OrdinalIgnoreCase) { "function", "query" };
+    private static readonly HashSet<string> RoutineKinds = new(StringComparer.OrdinalIgnoreCase) { "function", "query", "view" };
     private static readonly HashSet<string> Roles = new(StringComparer.OrdinalIgnoreCase) { "admin", "user" };
     private static readonly HashSet<string> InputColumnTypes = new(StringComparer.OrdinalIgnoreCase) { "string", "int", "decimal", "date", "bool" };
     private readonly IDeserializer _deserializer = new DeserializerBuilder()
@@ -57,15 +57,20 @@ public sealed class ReportCatalogLoader
 
         var kind = report.Routine.Kind?.Trim() ?? "";
         if (!RoutineKinds.Contains(kind))
-            return $"routine.kind '{report.Routine.Kind}' пока не поддерживается (допустимо: function, query)";
+            return $"routine.kind '{report.Routine.Kind}' пока не поддерживается (допустимо: function, query, view)";
         if (report.Routine.TimeoutSec <= 0)
             return $"routine.timeout_sec должен быть больше нуля (сейчас {report.Routine.TimeoutSec})";
 
-        if (string.Equals(kind, "function", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(kind, "function", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "view", StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(report.Routine.Name)) return "Не задан routine.name";
             if (!Regex.IsMatch(report.Routine.Name, @"^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$"))
-                return "routine.name должен иметь вид schema.function";
+            {
+                return string.Equals(kind, "view", StringComparison.OrdinalIgnoreCase)
+                    ? "routine.name должен иметь вид schema.view"
+                    : "routine.name должен иметь вид schema.function";
+            }
             if (!string.IsNullOrWhiteSpace(report.Routine.File))
                 return "routine.file допустим только для kind: query";
         }
@@ -92,8 +97,9 @@ public sealed class ReportCatalogLoader
             if (!ParameterTypes.Contains(parameter.Type)) return $"Неизвестный тип параметра '{parameter.Type}'";
             if (!string.IsNullOrWhiteSpace(parameter.DbType))
             {
-                if (!string.Equals(kind, "query", StringComparison.OrdinalIgnoreCase))
-                    return $"db_type допустим только для kind: query (параметр '{parameter.Name}')";
+                if (!string.Equals(kind, "query", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(kind, "view", StringComparison.OrdinalIgnoreCase))
+                    return $"db_type допустим только для kind: query или view (параметр '{parameter.Name}')";
 
                 var typeIssue = ClickHouseTypeRules.ValidateParameter(parameter, out _);
                 if (typeIssue is not null) return typeIssue;

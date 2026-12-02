@@ -1,6 +1,7 @@
 using Databy.Reports.Catalog;
 using Databy.Reports.Export;
 using Databy.Reports.Providers;
+using Databy.Reports.Providers.ClickHouse;
 using Databy.Reports.Providers.Postgres;
 using Databy.Reports.Services;
 using Databy.Reports.ViewModels;
@@ -21,6 +22,7 @@ public static class ServiceRegistration
         services.AddSingleton<PostgresReportQueryService>();
         services.AddSingleton<ListReportQueryService>();
         services.AddSingleton<IReportDataProvider, PostgresProvider>();
+        services.AddSingleton<IReportDataProvider, ClickHouseProvider>();
         services.AddSingleton<ReportQueryRouter>();
         services.AddSingleton<IReportQueryService>(provider => provider.GetRequiredService<ReportQueryRouter>());
         services.AddSingleton<IListReportQueryService>(provider => provider.GetRequiredService<ReportQueryRouter>());
