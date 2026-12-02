@@ -59,7 +59,7 @@ sudo apt-get install -y libx11-6 libice6 libsm6 libfontconfig1 libfreetype6 \
 - Имя подключения начинается с буквы и содержит только буквы, цифры, `_` и `-`; имена сравниваются без учёта регистра.
 - `DefaultConnection` задаёт подключение по умолчанию. Если он не указан, используется `main`, иначе единственное подключение. Если подключений несколько и `main` среди них нет, при запуске отчёта появится ошибка «Не задано подключение по умолчанию».
 - Отчёт выбирает подключение через `source` в YAML; без `source` используется подключение по умолчанию. `source` — имя из секции `Connections` (без учёта регистра). Неизвестный `source` завершается ошибкой со списком известных имён.
-- ClickHouse-подключение пока можно только описать: выполнение отчёта с таким `source` завершается ошибкой «пока не поддерживается».
+- ClickHouse-отчёты выполняются через тот же интерфейс, что и PostgreSQL: обычные `kind: query` и `kind: view`. Отчёты по списку для ClickHouse появятся в следующем релизе.
 
 ### Переменные окружения
 
@@ -80,7 +80,6 @@ sudo apt-get install -y libx11-6 libice6 libsm6 libfontconfig1 libfreetype6 \
 Примеры сообщений:
 
 - `Подключение 'ch2' не настроено. Известные подключения: main, ch. Опишите его в секции Connections ... или задайте строку в переменной DATABY_CONNECTION_CH2.`
-- `Отчёт 'finance.revenue' использует подключение 'ch' типа 'clickhouse', которое пока не поддерживается.`
 
 При `dotnet run`/`dotnet build` файл `appsettings.local.json` читается из каталога сборки (`build/Databy.Reports/Debug/net8.0/`); он копируется туда из `src/Databy.Reports/appsettings.local.json` (файл исключён из Git).
 
@@ -179,7 +178,107 @@ parameters:
 - для отчётов с секцией `input` имя `input_keys` зарезервировано;
 - SHA-256 содержимого файла сохраняется в описании отчёта и попадает в журнал запуска.
 
-Проверки приложения — вторая линия защиты; основная — права пользователя ClickHouse. Выполнение `kind: query` пока не подключено: каталог принимает и проверяет файл, а запуск завершится понятной ошибкой до реализации ClickHouse-сервиса.
+Проверки приложения — вторая линия защиты; основная — права пользователя ClickHouse. Выполнение `kind: query` подключено: SQL уходит драйверу с типизированными параметрами, уникальным `QueryId` и серверным таймаутом (см. раздел [ClickHouse](#clickhouse)).
+
+### Представления (`kind: view`)
+
+Параметризованное представление ClickHouse вызывается по имени:
+
+```yaml
+code: finance.sales_by_period_ch
+title: Продажи по периодам
+source: ch
+routine: { kind: view, name: reports.v_sales_by_period, timeout_sec: 60 }
+parameters:
+  - { name: p_from, type: date, db_type: Date, required: true }
+  - { name: p_to,   type: date, db_type: Date, required: true }
+```
+
+- `routine.name` — строго `база.представление`; `routine.file` для `kind: view` не используется;
+- перед запуском приложение читает `system.tables` и проверяет, что объект существует и имеет движок `View`;
+- набор плейсхолдеров `{имя:Тип}` берётся из определения представления; каждый плейсхолдер должен быть описан в `parameters`, а каждый параметр — использоваться в представлении;
+- итоговый запрос имеет вид `SELECT * FROM база.представление(p_from = {p_from:Date}, ...)`; значения по-прежнему передаются только через параметры драйвера;
+- `db_type` допустим и для `kind: query`, и для `kind: view`; для `kind: function` отчёт ClickHouse завершается ошибкой «вид вызова не поддерживается».
+
+## ClickHouse
+
+Отчёты ClickHouse подключаются по HTTP (порт по умолчанию `8123`) и запускаются из того же интерфейса, что и PostgreSQL. Поддерживаются обычные отчёты `kind: query` и `kind: view`; отчёты по списку пока завершаются сообщением «Отчёты по списку для ClickHouse будут в следующем релизе».
+
+```json
+{
+  "Connections": {
+    "ch": {
+      "Type": "clickhouse",
+      "ConnectionString": "Host=clickhouse.example;Port=8123;Protocol=http;Database=reports;Username=databy_ro;Password=..."
+    }
+  }
+}
+```
+
+### Пользователь и права
+
+Приложению нужен отдельный пользователь только на чтение. Суперпользователь ClickHouse используется один раз при инициализации базы, приложению он не нужен.
+
+```sql
+CREATE USER databy_ro IDENTIFIED WITH plaintext_password BY '...'
+SETTINGS readonly = 2,
+         max_execution_time = 60,
+         max_memory_usage = 4000000000,
+         max_result_rows = 1000000,
+         max_result_bytes = 1000000000;
+
+GRANT SELECT ON reports.* TO databy_ro;
+GRANT SELECT ON system.processes TO databy_ro;   -- нужно для KILL QUERY при отмене
+GRANT CREATE TEMPORARY TABLE ON *.* TO databy_ro; -- понадобится отчётам по списку
+```
+
+Рекомендуемый профиль — `readonly = 2`: он разрешает менять `max_execution_time`, `join_use_nulls` и создавать временные таблицы. Для `readonly = 2` клиент включает gzip (`AcceptEncoding = gzip`); snappy не используется.
+
+Для `readonly = 1` клиент создаётся с профилем `Compression=false; JsonReadMode=None; JsonWriteMode=None` и не передаёт `max_execution_time`. На ClickHouse 25.9 такой профиль работает. На 26.8 драйвер `ClickHouse.Driver` 1.5.0 всё равно отправляет `enable_http_compression`, который `readonly = 1` запрещает (код 164), поэтому для новых серверов используйте `readonly = 2`.
+
+### Выполнение
+
+- каждому запросу выдаётся уникальный `QueryId` вида `databy-<guid>`;
+- `routine.timeout_sec` передаётся как `max_execution_time`, HTTP-таймаут клиента — `timeout_sec + 15` секунд;
+- при отмене пользователем и при клиентском таймауте выполняется отдельный короткий `KILL QUERY WHERE query_id = '...' SYNC` с таймаутом около 10 секунд; ошибка KILL только пишется в лог и не подменяет исходную отмену;
+- после отмены временный stage-файл удаляется;
+- результат читается потоково; в предпросмотр попадает не более 5000 строк, полное число строк сохраняется;
+- пустой результат сохраняет колонки без строк; `result.hide`, заголовки и форматы колонок применяются на этапе экспорта, как для PostgreSQL.
+
+### Форматирование значений
+
+| Тип ClickHouse | Значение в stage и предпросмотре |
+|---|---|
+| `Date`, `Date32` | `yyyy-MM-dd` |
+| `DateTime`, `DateTime64` | как на сервере, включая точность `DateTime64` |
+| `DateTime` с явной зоной | не преобразуется, выводится местное время зоны |
+| `DateTime` без зоны | UTC-значение переводится в зону сервера (`SELECT timezone()`) |
+| `Decimal`, `Float32/64` | инвариантная запись, без зависимости от локали |
+| `Int128/256`, `UInt128/256` | десятичная строка (без потери точности) |
+| `Nullable(T)` | `NULL` показывается пустым; в stage используется маркер `\N`, при экспорте — пустая ячейка |
+| `LowCardinality(T)`, `Enum8/16` | значение; для enum — имя варианта |
+| `FixedString(N)` | строка без хвостовых `\0` |
+| `Bool` | `True` / `False` |
+| `UUID`, `IPv4`, `IPv6`, `String` | строка |
+| `Array`, `Map`, `Tuple` | JSON |
+| тип без правила | понятная ошибка с названием типа |
+
+Неизвестная часовая зона сервера — ошибка, а не молчаливое смещение времени. Общий `StageValueFormatter` PostgreSQL не меняется: правила ClickHouse живут в отдельном слое.
+
+### Ошибки
+
+| Код | Сообщение |
+|---|---|
+| 159 | превышено время выполнения |
+| 241 | недостаточно памяти |
+| 396 | превышен лимит строк или байт |
+| 164 | пользователь работает в режиме только чтения |
+| 497 | недостаточно прав |
+| 60 | таблица или представление не найдены |
+| 456 | не задан параметр запроса |
+| 394 | запрос отменён |
+
+В лог попадают только код и первая строка сообщения сервера. SQL-эхо и значения параметров не логируются; для кода 457 первая строка тоже не пишется, потому что сервер вставляет в неё значение.
 
 ## Публикация
 
@@ -211,7 +310,7 @@ dotnet publish src/Databy.Reports -c Release -r linux-x64 --self-contained -o pu
 ## Тесты
 
 - `tests/Tests.Unit` — каталог и экспорт (T1), запускается на Windows и Linux.
-- `tests/Tests.Integration` — PostgreSQL Testcontainers (T2), требует Docker.
+- `tests/Tests.Integration` — PostgreSQL и ClickHouse в Testcontainers (T2), требует Docker. ClickHouse-набор: `dotnet test tests/Tests.Integration --filter "Category=T2&Source=ClickHouse"`, версия образа задаётся переменной `CLICKHOUSE_TEST_VERSION` (по умолчанию 25.9).
 - команды и покрытие: [tests/README.md](tests/README.md).
 
 ## Архитектура
