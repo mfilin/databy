@@ -324,7 +324,12 @@ public static class SqlValidator
             var next = tokens[i + 1];
 
             if (next.Kind == SqlTokenKind.Word && next.Text.Equals("AS", StringComparison.OrdinalIgnoreCase))
-                return true;
+            {
+                // CTE: input_keys AS (SELECT ...). Табличный алиас input_keys AS k — не CTE.
+                return i + 2 < tokens.Count
+                       && tokens[i + 2].Kind == SqlTokenKind.Punctuation
+                       && tokens[i + 2].Text == "(";
+            }
 
             // CTE со списком колонок: input_keys(row_id) AS (...)
             if (next.Kind == SqlTokenKind.Punctuation && next.Text == "("
@@ -353,8 +358,10 @@ public static class SqlValidator
                 depth--;
                 if (depth == 0)
                 {
-                    return i + 1 < tokens.Count
-                           && IsWord(tokens[i + 1], "AS");
+                    return i + 2 < tokens.Count
+                           && IsWord(tokens[i + 1], "AS")
+                           && tokens[i + 2].Kind == SqlTokenKind.Punctuation
+                           && tokens[i + 2].Text == "(";
                 }
             }
         }

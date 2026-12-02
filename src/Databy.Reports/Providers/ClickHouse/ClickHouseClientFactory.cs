@@ -19,10 +19,21 @@ public static class ClickHouseClientFactory
     /// Значение <c>readonly</c>, если оно уже известно. <c>1</c> принудительно включает
     /// безопасный профиль без сжатия и JSON-настроек.
     /// </param>
-    public static ClickHouseClient Create(ConnectionSettings connection, TimeSpan timeout, int? readonlyMode = null)
+    /// <param name="sessionId">
+    /// Идентификатор HTTP-сессии. Если задан, клиент включает <c>UseSession</c>,
+    /// и все запросы этого клиента работают в одной сессии ClickHouse.
+    /// </param>
+    public static ClickHouseClient Create(ConnectionSettings connection, TimeSpan timeout, int? readonlyMode = null,
+        string? sessionId = null)
     {
         var builder = new ClickHouseConnectionStringBuilder(connection.ConnectionString);
         builder.Timeout = timeout;
+
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            builder.UseSession = true;
+            builder.SessionId = sessionId;
+        }
 
         if (readonlyMode == 1)
         {

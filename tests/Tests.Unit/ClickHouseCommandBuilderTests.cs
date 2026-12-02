@@ -142,14 +142,18 @@ public sealed class ClickHouseCommandBuilderTests
     }
 
     [Fact]
-    public async Task Ch22_ProviderTypeAndListReportRejection()
+    public async Task Ch22_ProviderTypeAndListReportRejectsNonQueryKind()
     {
         var provider = new ClickHouseProvider();
+        var report = QueryReport("SELECT 1");
+        report.Routine.Kind = "function";
+        var connection = new ConnectionSettings("ch", ConnectionTypes.ClickHouse,
+            "Host=localhost;Port=8123;Protocol=http;Database=default;Username=test;Password=test");
 
         Assert.Equal(ConnectionTypes.ClickHouse, provider.Type);
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(
-            () => provider.ExecuteListAsync(null!, null!, Empty, null!, null, CancellationToken.None));
-        Assert.Equal("Отчёты по списку для ClickHouse будут в следующем релизе", exception.Message);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.ExecuteListAsync(report, connection, Empty, null!, null, CancellationToken.None));
+        Assert.Contains("kind 'query'", exception.Message);
     }
 
     [Fact]

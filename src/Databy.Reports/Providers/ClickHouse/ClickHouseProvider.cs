@@ -16,6 +16,5 @@ public sealed class ClickHouseProvider : IReportDataProvider
     public Task<ReportQueryResult> ExecuteListAsync(ReportDefinition report, ConnectionSettings connection,
         IReadOnlyDictionary<string, object?> parameters, InputStage input,
         IProgress<ListQueryProgress>? progress, CancellationToken cancellationToken) =>
-        Task.FromException<ReportQueryResult>(
-            new NotSupportedException("Отчёты по списку для ClickHouse будут в следующем релизе"));
+        ClickHouseListReportRunner.ExecuteAsync(report, connection, parameters, input, progress, cancellationToken);
 }

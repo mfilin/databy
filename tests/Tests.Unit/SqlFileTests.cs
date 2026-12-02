@@ -345,6 +345,10 @@ public sealed class SqlValidatorTests
         var columnIssues = SqlValidator.Validate(withColumns, [], hasInput: true);
         Assert.Contains(columnIssues,
             issue => issue.Message.Contains("input_keys", StringComparison.OrdinalIgnoreCase));
+
+        // Табличный алиас временной таблицы — не объявление CTE с зарезервированным именем.
+        Assert.Empty(SqlValidator.Validate(
+            "SELECT k.row_id FROM input_keys AS k ORDER BY k.row_id", [], hasInput: true));
     }
 
     [Theory]
