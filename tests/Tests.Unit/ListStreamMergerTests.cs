@@ -150,6 +150,19 @@ public sealed class ListStreamMergerTests
     }
 
     [Fact]
+    public void Lc04_ColumnTypesMustMatchBetweenBatches()
+    {
+        var schema = new ListContractValidator("lst.test");
+        schema.ValidateColumns(["a", "b"], [typeof(int), typeof(string)], 1);
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => schema.ValidateColumns(["a", "b"], [typeof(int), typeof(decimal)], 2));
+
+        Assert.Contains("отличается", exception.Message);
+        Assert.DoesNotContain("decimal", exception.Message);
+    }
+
+    [Fact]
     public void Lc03_EmptyOrNonIntegerKeyIsRejected()
     {
         var empty = new ListContractValidator("lst.test");

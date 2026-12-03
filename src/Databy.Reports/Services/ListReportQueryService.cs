@@ -84,7 +84,7 @@ public sealed class ListReportQueryService : IListReportQueryService
                 var empty = await QueryBatchAsync(
                     connection, report, definition, keyReader, contract, parameters, [], 1,
                     cancellationToken);
-                contract.ValidateColumns(empty.Columns, 1);
+                contract.ValidateColumns(empty.Columns, empty.Types, 1);
                 writer.Start(sourceColumns, empty.Columns, definition.StatusColumn);
             }
 
@@ -101,7 +101,7 @@ public sealed class ListReportQueryService : IListReportQueryService
                 var database = await QueryBatchAsync(
                     connection, report, definition, keyReader, contract, parameters, valid, number,
                     cancellationToken);
-                contract.ValidateColumns(database.Columns, number);
+                contract.ValidateColumns(database.Columns, database.Types, number);
                 if (!writer.SchemaKnown)
                 {
                     writer.Start(sourceColumns, database.Columns, definition.StatusColumn);
@@ -161,11 +161,16 @@ public sealed class ListReportQueryService : IListReportQueryService
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var columns = new List<string>(Math.Max(0, reader.FieldCount - 1));
+        var types = new List<Type>(Math.Max(0, reader.FieldCount - 1));
         var keyIndex = -1;
         for (var c = 0; c < reader.FieldCount; c++)
         {
             if (reader.GetName(c) == definition.ResultKey) keyIndex = c;
-            else columns.Add(reader.GetName(c));
+            else
+            {
+                columns.Add(reader.GetName(c));
+                types.Add(reader.GetFieldType(c));
+            }
         }
         if (keyIndex < 0)
             throw new InvalidOperationException(
@@ -186,7 +191,7 @@ public sealed class ListReportQueryService : IListReportQueryService
             rowsOut.Add(new BatchRow(key, values));
         }
 
-        return new BatchRows(columns.ToArray(), rowsOut);
+        return new BatchRows(columns.ToArray(), types.ToArray(), rowsOut);
     }
 
     private static IEnumerable<(string Name, NpgsqlDbType Type, object Value)> BuildArrays(
@@ -241,5 +246,5 @@ public sealed class ListReportQueryService : IListReportQueryService
         _ => throw new NotSupportedException($"Тип колонки '{type}' не поддерживается")
     };
 
-    private sealed record BatchRows(string[] Columns, IReadOnlyList<BatchRow> Rows);
+    private sealed record BatchRows(string[] Columns, Type[] Types, IReadOnlyList<BatchRow> Rows);
 }

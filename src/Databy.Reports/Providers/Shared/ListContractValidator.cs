@@ -13,6 +13,7 @@ public sealed class ListContractValidator
 {
     private readonly string _routineName;
     private string[]? _columns;
+    private Type[]? _types;
     private int? _lastRowId;
 
     public ListContractValidator(string? routineName) => _routineName = routineName?.Trim() ?? "";
@@ -30,19 +31,34 @@ public sealed class ListContractValidator
     }
 
     /// <summary>Фиксирует схему первого пакета и проверяет совпадение следующих.</summary>
-    public void ValidateColumns(IReadOnlyList<string> databaseColumns, int batchNumber)
+    public void ValidateColumns(IReadOnlyList<string> databaseColumns, int batchNumber) =>
+        ValidateColumns(databaseColumns, null, batchNumber);
+
+    /// <summary>
+    /// Фиксирует имена и типы колонок первого пакета и проверяет, что следующие
+    /// пакеты возвращают тот же набор. Типы сравниваются, когда переданы оба раза.
+    /// </summary>
+    public void ValidateColumns(IReadOnlyList<string> databaseColumns,
+        IReadOnlyList<Type>? databaseTypes, int batchNumber)
     {
         if (_columns is null)
         {
             _columns = [.. databaseColumns];
+            _types = databaseTypes is null ? null : [.. databaseTypes];
             return;
         }
 
-        if (_columns.Length != databaseColumns.Count
-            || _columns.Select((name, index) => name == databaseColumns[index]).Any(match => !match))
+        var sameNames = _columns.Length == databaseColumns.Count
+            && _columns.Select((name, index) => name == databaseColumns[index]).All(match => match);
+        var sameTypes = _types is null
+            || databaseTypes is null
+            || (_types.Length == databaseTypes.Count
+                && _types.Select((type, index) => type == databaseTypes[index]).All(match => match));
+
+        if (!sameNames || !sameTypes)
         {
             throw new InvalidOperationException(
-                $"{Prefix}: набор колонок пакета {batchNumber} отличается от предыдущих");
+                $"{Prefix}: набор колонок или типов пакета {batchNumber} отличается от предыдущих");
         }
     }
 

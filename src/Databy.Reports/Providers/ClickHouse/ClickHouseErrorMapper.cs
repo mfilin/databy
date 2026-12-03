@@ -4,20 +4,26 @@ using Serilog;
 namespace Databy.Reports.Providers.ClickHouse;
 
 /// <summary>
-/// Безопасный маппинг серверных ошибок ClickHouse. В лог попадают только код
-/// и первая строка сообщения; полный SQL из <see cref="ClickHouseServerException.Query"/>
-/// не пишется. Для кода 457 первая строка тоже не пишется: сервер вставляет в неё
-/// значение параметра.
+/// Безопасный маппинг серверных ошибок ClickHouse. В лог всегда попадает только
+/// код; первая строка сообщения пишется лишь для известных безопасных кодов,
+/// в тексте которых нет значений списков или параметров. Полный SQL из
+/// <see cref="ClickHouseServerException.Query"/> не пишется никогда.
 /// </summary>
 internal static class ClickHouseErrorMapper
 {
+    /// <summary>
+    /// Коды, для которых первая строка сообщения сервера не содержит значений
+    /// списков или параметров и её можно писать в лог.
+    /// </summary>
+    private static readonly HashSet<int> SafeFirstLineCodes = [159, 241, 396, 164, 497, 60, 456, 394];
+
     public static Exception Map(ClickHouseServerException exception)
     {
         var code = exception.ErrorCode;
-        if (code == 457)
-            Log.Warning("ClickHouse error {Code}", code);
-        else
+        if (SafeFirstLineCodes.Contains(code))
             Log.Warning("ClickHouse error {Code}: {FirstLine}", code, FirstLine(exception.Message));
+        else
+            Log.Warning("ClickHouse error {Code}", code);
 
         return code switch
         {
