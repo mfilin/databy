@@ -1,18 +1,23 @@
 -- Сценарий А: список ИНН и общая дата актуальности.
--- Внутренний ASOF JOIN: ключи без организации в результат не попадают
--- и получают в приложении статус «Не найдено».
--- ASOF требует колонку левой таблицы в условии неравенства, поэтому
--- общая дата добавляется колонкой в подзапросе.
+-- Внутренний JOIN с подзапросом argMax: для каждого ИНН берётся последняя
+-- версия организации, начавшаяся не позже {p_asof:Date}. Ключи без организации
+-- в результат не попадают и получают в приложении статус «Не найдено».
 SELECT
     k.row_id AS row_id,
     o.inn AS inn,
     o.name AS name,
     o.status AS status
-FROM (
-    SELECT row_id, p_inn, {p_asof:Date} AS asof_date
-    FROM input_keys
-) AS k
-ASOF INNER JOIN demo.orgs AS o
-    ON k.p_inn = o.inn AND k.asof_date >= o.valid_from
-WHERE o.valid_to > k.asof_date
+FROM input_keys AS k
+INNER JOIN (
+    SELECT
+        inn,
+        argMax(name, valid_from) AS name,
+        argMax(status, valid_from) AS status,
+        argMax(valid_to, valid_from) AS valid_to
+    FROM demo.orgs
+    WHERE valid_from <= {p_asof:Date}
+    GROUP BY inn
+) AS o
+    ON k.p_inn = o.inn
+WHERE o.valid_to > {p_asof:Date}
 ORDER BY k.row_id

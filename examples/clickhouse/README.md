@@ -37,6 +37,7 @@ input:
   label: Список ИНН
   max_rows: 1000000
   batch_size: 100000
+  # Для ClickHouse не используется: row_id возвращается SQL-запросом.
   row_id_parameter: p_row_id
   result_key: row_id
   status_column: Статус поиска
@@ -64,29 +65,43 @@ WHERE o.valid_to > k.p_dt
 ORDER BY k.row_id
 ```
 
-Если дата общая для всего списка (параметр отчёта), `ASOF` не принимает константу
-в условии неравенства: добавьте дату колонкой в подзапрос, как в
-`orgs_by_inn.sql`:
+Если дата общая для всего списка (параметр отчёта), используйте обычный
+внутренний `JOIN` с подзапросом `argMax`: он выбирает последнюю версию каждой
+организации на эту дату. Так сделан `orgs_by_inn.sql`:
 
 ```sql
-FROM (
-    SELECT row_id, p_inn, {p_asof:Date} AS asof_date
-    FROM input_keys
-) AS k
-ASOF INNER JOIN demo.orgs AS o
-    ON k.p_inn = o.inn AND k.asof_date >= o.valid_from
-WHERE o.valid_to > k.asof_date
+SELECT
+    k.row_id AS row_id,
+    o.inn AS inn,
+    o.name AS name,
+    o.status AS status
+FROM input_keys AS k
+INNER JOIN (
+    SELECT
+        inn,
+        argMax(name, valid_from) AS name,
+        argMax(status, valid_from) AS status,
+        argMax(valid_to, valid_from) AS valid_to
+    FROM demo.orgs
+    WHERE valid_from <= {p_asof:Date}
+    GROUP BY inn
+) AS o
+    ON k.p_inn = o.inn
+WHERE o.valid_to > {p_asof:Date}
+ORDER BY k.row_id
 ```
 
 Правила для SQL списка:
 
-- используйте **внутренний** `ASOF JOIN` (или другой внутренний JOIN): ненайденные
+- SQL обязан содержать таблицу `input_keys` вне строк и комментариев, иначе отчёт
+  завершается ошибкой «SQL отчёта ... не использует таблицу input_keys»;
+- используйте **внутренний** `ASOF JOIN` или другой внутренний `JOIN`: ненайденные
   ключи не должны возвращаться — приложение само поставит им статус «Не найдено»;
 - запрос обязан завершаться `ORDER BY row_id` по возрастанию: результат читается
   потоком и сливается с исходным списком порциями;
 - `row_id` возвращается как есть (`k.row_id`), не суммируйте и не переставляйте его;
 - `join_use_nulls = 1` приложение включает само; на него можно опираться, если
-  в запросе есть `LEFT JOIN`;
+  в запросе есть `LEFT JOIN`, но для списков предпочтительнее внутреннее соединение;
 - представления (`kind: view`) для списков не используются: временная таблица
   сессии в них не видна.
 
@@ -125,6 +140,17 @@ GRANT CREATE TEMPORARY TABLE ON *.* TO ch_user;
 GRANT SELECT ON demo.* TO ch_user;
 GRANT SELECT ON reports.* TO ch_user;
 ```
+
+С профилем `readonly = 1` отчёт по списку завершается сообщением «Для отчётов
+по списку нужен пользователь ClickHouse с readonly = 2 и правом CREATE TEMPORARY
+TABLE».
+
+Время жизни HTTP-сессии задаётся приложением как `timeout_sec + 30` секунд,
+но не меньше 60 секунд и не больше серверного `max_session_timeout`. Если
+`max_session_timeout` меньше нужного значения, отчёт завершается понятной
+ошибкой — увеличьте лимит пользователя или уменьшите `timeout_sec`. Ошибка
+кода 60 после успешной загрузки ключей означает, что сессия закрылась раньше
+времени: временная таблица исчезла, и нужно увеличить время жизни сессии.
 
 ## Подготовка данных
 

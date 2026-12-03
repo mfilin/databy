@@ -250,9 +250,9 @@ GRANT CREATE TEMPORARY TABLE ON *.* TO databy_ro; -- нужно отчётам �
 
 Отчёты по списку на ClickHouse используют только `routine.kind: query`: представления не подходят, потому что временная таблица HTTP-сессии в них не видна.
 
-1. На каждый запуск открывается отдельная HTTP-сессия (`UseSession`, уникальный `session_id`). Время её жизни задаётся параметром `session_timeout` от `timeout_sec + 30` секунд до серверного `max_session_timeout` (не менее 60 секунд). В сессии создаётся `CREATE TEMPORARY TABLE input_keys (row_id UInt32, <ключевые колонки>)`; имена ключевых колонок берутся из `input.columns[].name`, типы — из YAML (`date` → `Date`, `int` → `Int64`, `decimal` → `Decimal(18,2)`, `string` → `String`, `bool` → `Bool`), для необязательных колонок добавляется `Nullable(...)`.
+1. На каждый запуск открывается отдельная HTTP-сессия (`UseSession`, уникальный `session_id`). Время её жизни задаётся параметром `session_timeout` как `timeout_sec + 30` секунд, но не меньше 60 секунд и не больше серверного `max_session_timeout`; если серверный максимум меньше нужного, отчёт завершается понятной ошибкой. Нужен пользователь с `readonly = 2` и правом `CREATE TEMPORARY TABLE`, иначе отчёт завершается сообщением «Для отчётов по списку нужен пользователь ClickHouse с readonly = 2 и правом CREATE TEMPORARY TABLE». В сессии создаётся `CREATE TEMPORARY TABLE input_keys (row_id UInt32, <ключевые колонки>)`; имена ключевых колонок берутся из `input.columns[].name`, типы — из YAML (`date` → `Date`, `int` → `Int64`, `decimal` → `Decimal(18,2)`, `string` → `String`, `bool` → `Bool`), для необязательных колонок добавляется `Nullable(...)`.
 2. Корректные строки списка (без `__error`) вставляются последовательно порциями `batch_size` через `InsertBinaryAsync`. Пустое необязательное значение передаётся как `NULL`. Пока идёт загрузка, прогресс показывает, сколько ключей уже загружено.
-3. Один раз выполняется SQL-файл отчёта. `join_use_nulls = 1` включается приложением. Если корректных строк нет, запрос всё равно выполняется с пустой `input_keys`, чтобы получить схему результата.
+3. Один раз выполняется SQL-файл отчёта. Предварительно проверяется, что он содержит токен `input_keys` вне строк и комментариев; иначе ошибка «SQL отчёта '...' не использует таблицу input_keys». `join_use_nulls = 1` включается приложением. Если корректных строк нет, запрос всё равно выполняется с пустой `input_keys`, чтобы получить схему результата. Код 60 после успешной загрузки ключей трактуется как закрывшаяся сессия: сообщение рекомендует увеличить `timeout_sec` или `max_session_timeout`.
 4. Результат читается потоком и сливается с исходным списком порциями `batch_size`: в памяти только текущая порция и одна строка опережающего чтения. Строки без результата получают статус «Не найдено», строки с ошибкой ввода — «Ошибка во входных данных: причина», несколько строк БД на один ключ дают несколько строк результата (1:N).
 5. В `finally` той же сессией выполняется `DROP TEMPORARY TABLE IF EXISTS input_keys`. Ошибки очистки только логируются; значения ключей в логи и сообщения не попадают.
 
@@ -271,7 +271,9 @@ WHERE o.valid_to > k.p_dt
 ORDER BY k.row_id
 ```
 
-Если дата актуальности общая для всего списка (обычный параметр отчёта), `ASOF` требует колонку левой таблицы в условии неравенства. Добавьте дату колонкой в подзапрос — так сделан пример `orgs_by_inn.sql`:
+Если дата актуальности общая для всего списка (обычный параметр отчёта),
+используйте обычный внутренний `JOIN` с подзапросом `argMax` — так сделан пример
+`orgs_by_inn.sql`:
 
 ```sql
 SELECT
@@ -279,25 +281,32 @@ SELECT
     o.inn AS inn,
     o.name AS name,
     o.status AS status
-FROM (
-    SELECT row_id, p_inn, {p_asof:Date} AS asof_date
-    FROM input_keys
-) AS k
-ASOF INNER JOIN demo.orgs AS o
-    ON k.p_inn = o.inn AND k.asof_date >= o.valid_from
-WHERE o.valid_to > k.asof_date
+FROM input_keys AS k
+INNER JOIN (
+    SELECT
+        inn,
+        argMax(name, valid_from) AS name,
+        argMax(status, valid_from) AS status,
+        argMax(valid_to, valid_from) AS valid_to
+    FROM demo.orgs
+    WHERE valid_from <= {p_asof:Date}
+    GROUP BY inn
+) AS o
+    ON k.p_inn = o.inn
+WHERE o.valid_to > {p_asof:Date}
 ORDER BY k.row_id
 ```
 
 Правила:
 
+- SQL обязан содержать `input_keys` вне строк и комментариев, иначе отчёт завершается ошибкой «SQL отчёта '...' не использует таблицу input_keys»;
 - SQL обязан завершаться `ORDER BY row_id` по возрастанию (допустимы дополнительные ключи сортировки после `row_id`: `ORDER BY k.row_id, o.name`); без этого или при `DESC` отчёт завершается ошибкой контракта;
 - используйте внутренний `ASOF JOIN`/`JOIN`: ненайденные ключи не возвращаются и получают в приложении статус «Не найдено»;
 - `row_id` возвращается из `input_keys` без изменений; чужой или убывающий `row_id` — ошибка контракта без вывода значения ключа;
-- `join_use_nulls = 1` уже включён, поэтому отсутствующие поля `LEFT JOIN` приходят как `NULL`;
+- `join_use_nulls = 1` уже включён, поэтому отсутствующие поля `LEFT JOIN` приходят как `NULL`; для списков предпочтительнее внутреннее соединение;
 - имена `input_keys` в отчёте с секцией `input` зарезервированы.
 
-Готовые примеры: `examples/clickhouse/orgs_by_inn.*` (общая дата) и `examples/clickhouse/orgs_by_inn_date.*` (дата в каждой строке).
+Готовые примеры: `examples/clickhouse/orgs_by_inn.*` (общая дата, `argMax`) и `examples/clickhouse/orgs_by_inn_date.*` (дата в каждой строке, `ASOF JOIN`). В обоих используется внутреннее соединение и `ORDER BY k.row_id`.
 
 ### Форматирование значений
 

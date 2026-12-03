@@ -10,6 +10,7 @@ input:
   label: Список ИНН и дат
   max_rows: 1000000
   batch_size: 100000
+  # Для ClickHouse не используется: row_id возвращается SQL-запросом.
   row_id_parameter: p_row_id
   result_key: row_id
   status_column: Статус поиска
