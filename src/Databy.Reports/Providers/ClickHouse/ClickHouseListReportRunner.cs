@@ -38,7 +38,7 @@ internal static class ClickHouseListReportRunner
 
         if (session.Profile.ReadOnly == 1)
             throw new InvalidOperationException(
-                "Отчёты по списку ClickHouse требуют readonly = 2 и права CREATE TEMPORARY TABLE");
+                "Для отчётов по списку нужен пользователь ClickHouse с readonly = 2 и правом CREATE TEMPORARY TABLE");
 
         ClickHouseCommand command;
         try
@@ -51,6 +51,7 @@ internal static class ClickHouseListReportRunner
             throw ClickHouseErrorMapper.Map(exception);
         }
 
+        EnsureUsesInputKeys(command.Text, report.Code);
         EnsureOrderedByResultKey(command.Text, definition.ResultKey, report.Code);
 
         var keyColumns = BuildKeyColumns(definition);
@@ -61,6 +62,7 @@ internal static class ClickHouseListReportRunner
         var activeQueryId = command.QueryId;
         var activeIsInsert = false;
         var created = false;
+        var keysLoaded = false;
         try
         {
             var createId = ClickHouseQueryIds.New();
@@ -75,6 +77,7 @@ internal static class ClickHouseListReportRunner
                     activeQueryId = queryId;
                     activeIsInsert = true;
                 });
+            keysLoaded = true;
 
             activeQueryId = command.QueryId;
             activeIsInsert = false;
@@ -125,7 +128,7 @@ internal static class ClickHouseListReportRunner
         }
         catch (ClickHouseServerException exception)
         {
-            throw ClickHouseErrorMapper.Map(exception);
+            throw MapQueryError(exception, report, keysLoaded);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -252,6 +255,36 @@ internal static class ClickHouseListReportRunner
         var columns = keyColumns.Names.Select(name =>
             $"`{name.Replace("`", "``", StringComparison.Ordinal)}` {keyColumns.ColumnTypes[name]}");
         return $"CREATE TEMPORARY TABLE {InputKeysTable} ({string.Join(", ", columns)})";
+    }
+
+    /// <summary>
+    /// Отчёт по списку обязан ссылаться на временную таблицу <c>input_keys</c>.
+    /// Проверка идёт по токенам: имя в строке или комментарии не считается.
+    /// </summary>
+    internal static void EnsureUsesInputKeys(string sql, string reportCode)
+    {
+        IReadOnlyList<SqlToken> tokens;
+        try
+        {
+            tokens = SqlTokenizer.Tokenize(sql);
+        }
+        catch (SqlSyntaxException exception)
+        {
+            throw new InvalidOperationException(
+                $"SQL-файл отчёта '{reportCode}' некорректен: {exception.Message}", exception);
+        }
+
+        foreach (var token in tokens)
+        {
+            if (token.Kind is SqlTokenKind.Word or SqlTokenKind.QuotedIdentifier
+                && token.Text.Equals(InputKeysTable, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"SQL отчёта '{reportCode}' не использует таблицу input_keys");
     }
 
     /// <summary>
@@ -387,6 +420,21 @@ internal static class ClickHouseListReportRunner
             Log.Warning("ClickHouse: DROP TEMPORARY TABLE {Table} не выполнен ({ErrorType})",
                 InputKeysTable, exception.GetType().Name);
         }
+    }
+
+    private static Exception MapQueryError(ClickHouseServerException exception,
+        ReportDefinition report, bool keysLoaded)
+    {
+        if (!keysLoaded || exception.ErrorCode != 60)
+            return ClickHouseErrorMapper.Map(exception);
+
+        // Код 60 после успешной загрузки ключей означает, что сервер закрыл сессию
+        // и временная таблица input_keys исчезла. Значения строк не логируем.
+        Log.Warning("ClickHouse error {Code}", exception.ErrorCode);
+        return new InvalidOperationException(
+            $"Сессия ClickHouse закрылась до выполнения запроса отчёта '{report.Code}' (код 60): " +
+            "временная таблица input_keys недоступна. Увеличьте timeout_sec отчёта " +
+            "или max_session_timeout пользователя ClickHouse.", exception);
     }
 
     private static string Prefix(ReportDefinition report) =>

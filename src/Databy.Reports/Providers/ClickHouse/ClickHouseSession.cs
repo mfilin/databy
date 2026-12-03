@@ -123,8 +123,18 @@ internal sealed class ClickHouseSession : IDisposable
         var maxSessionTimeoutSec = profile.MaxSessionTimeoutSec > 0
             ? profile.MaxSessionTimeoutSec
             : MaximumSessionTimeoutSec;
-        var sessionTimeoutSec = Math.Clamp(timeoutSec + 30, 1, maxSessionTimeoutSec);
-        if (sessionTimeoutSec < 60) sessionTimeoutSec = Math.Min(60, maxSessionTimeoutSec);
+        var requiredSessionTimeoutSec = timeoutSec + 30;
+        if (requiredSessionTimeoutSec > maxSessionTimeoutSec)
+        {
+            throw new InvalidOperationException(
+                $"ClickHouse ограничивает время жизни сессии max_session_timeout = {maxSessionTimeoutSec} с, " +
+                $"а отчёту нужно не меньше {requiredSessionTimeoutSec} с (timeout_sec = {timeoutSec}). " +
+                "Увеличьте max_session_timeout пользователя ClickHouse или уменьшите timeout_sec отчёта");
+        }
+
+        // Запас нужен, чтобы сессия не закрылась между вставкой ключей и запросом.
+        var sessionTimeoutSec = Math.Clamp(
+            Math.Max(requiredSessionTimeoutSec, 60), requiredSessionTimeoutSec, maxSessionTimeoutSec);
         var httpTimeout = TimeSpan.FromSeconds(timeoutSec + 15.0);
         var client = ClickHouseClientFactory.Create(connection, httpTimeout, profile.ReadOnly, sessionId);
         return new ClickHouseSession(connection, client, profile, timeoutSec, sessionId, sessionTimeoutSec);

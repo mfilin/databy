@@ -31,4 +31,25 @@ public sealed class ClickHouseListSqlTests
         Assert.Contains("row_id", exception.Message);
         Assert.DoesNotContain("SELECT", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData("SELECT k.row_id AS row_id FROM input_keys AS k ORDER BY k.row_id")]
+    [InlineData("SELECT k.row_id AS row_id FROM INPUT_KEYS AS k ORDER BY k.row_id")]
+    [InlineData("SELECT k.row_id AS row_id FROM \"input_keys\" AS k ORDER BY k.row_id")]
+    public void Cl03_InputKeysTokenIsAccepted(string sql)
+    {
+        ClickHouseListReportRunner.EnsureUsesInputKeys(sql, "ch.list");
+    }
+
+    [Theory]
+    [InlineData("SELECT 'input_keys' AS name FROM demo.orgs")]
+    [InlineData("SELECT k.row_id AS row_id FROM demo.orgs AS k -- input_keys\nORDER BY k.row_id")]
+    [InlineData("SELECT k.row_id AS row_id FROM demo.orgs AS k /* input_keys */ ORDER BY k.row_id")]
+    public void Cl04_InputKeysInStringOrCommentIsRejected(string sql)
+    {
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => ClickHouseListReportRunner.EnsureUsesInputKeys(sql, "ch.list"));
+
+        Assert.Contains("не использует таблицу input_keys", exception.Message);
+    }
 }

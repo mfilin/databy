@@ -387,6 +387,46 @@ public sealed class ClickHouseListReportTests(ClickHouseFixture fixture)
                 report, connection, Parameters("2025-06-01"), input.Stage, null, default));
 
         Assert.Contains("readonly = 2", exception.Message);
+        Assert.Contains("CREATE TEMPORARY TABLE", exception.Message);
+    }
+
+    [Fact]
+    public async Task ChL16_UnknownTableAfterKeyLoadIsReportedAsClosedSession()
+    {
+        var report = ListReport(
+            """
+            SELECT k.row_id AS row_id, m.name AS name
+            FROM input_keys AS k
+            INNER JOIN demo.missing_orgs AS m ON m.inn = k.p_inn
+            ORDER BY k.row_id
+            """,
+            ListInput([Column("p_inn", "string")]));
+        using var input = InputText("ИНН\n7707083893\n", [Column("p_inn", "string")],
+            Map("p_inn"), hasHeader: true, InputDelimiter.None);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Execute(report, Parameters(), input.Stage));
+
+        Assert.Contains("Сессия ClickHouse", exception.Message);
+        Assert.Contains("timeout_sec", exception.Message);
+        Assert.Contains("max_session_timeout", exception.Message);
+        Assert.DoesNotContain("7707083893", exception.Message);
+    }
+
+    [Fact]
+    public async Task ChL17_ServerSessionTimeoutLimitIsReported()
+    {
+        var report = ScenarioA();
+        report.Routine.TimeoutSec = 3600;
+        using var input = InputText("ИНН\n7707083893\n", [Column("p_inn", "string")],
+            Map("p_inn"), hasHeader: true, InputDelimiter.None);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Execute(report, Parameters("2025-06-01"), input.Stage));
+
+        Assert.Contains("max_session_timeout", exception.Message);
+        Assert.Contains("timeout_sec", exception.Message);
+        Assert.DoesNotContain("7707083893", exception.Message);
     }
 
     private async Task<ReportQueryResult> Execute(ReportDefinition report,
